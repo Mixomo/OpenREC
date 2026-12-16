@@ -77,7 +77,7 @@ metrics overlay names the API each one uses. It ships as a
 
 ## Getting started
 
-1. Download the latest release from the **Releases** page:
+1. Download the latest release from the [**Releases**](https://github.com/Mixomo/OpenREC/releases) page:
    - `OpenREC-<version>-win-x64.zip` — 64-bit Windows 10/11 (recommended)
    - `OpenREC-<version>-win-x86.zip` — 32-bit Windows 10
 2. Extract the whole folder anywhere you can write to — Desktop, Documents, a USB drive.
