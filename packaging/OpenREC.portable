@@ -1,0 +1,5 @@
+This file makes OpenREC portable: while it sits next to OpenREC.exe, the settings are stored in
+settings.ini in this same folder instead of %APPDATA%\OpenREC. Delete it to use %APPDATA% again.
+
+Este archivo hace OpenREC portable: mientras esté junto a OpenREC.exe, los ajustes se guardan en
+settings.ini en esta misma carpeta en lugar de %APPDATA%\OpenREC. Bórralo para volver a usar %APPDATA%.

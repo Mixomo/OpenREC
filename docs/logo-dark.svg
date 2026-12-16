@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="112" viewBox="0 0 440 112" role="img" aria-label="OpenREC">
+  <!-- Same geometry as MakeAppIcon(): graphite disc, light ring at 40 %, record-red dot at 22 % -->
+  <g transform="translate(8 8)">
+    <circle cx="48" cy="48" r="48" fill="#2C2D31"/>
+    <circle cx="48" cy="48" r="38.4" fill="none" stroke="#CCCFD6" stroke-width="7.2"/>
+    <circle cx="48" cy="48" r="21.1" fill="#E5484D"/>
+  </g>
+  <text x="124" y="75" font-family="'Segoe UI Variable Display','Segoe UI',Inter,'Helvetica Neue',Arial,sans-serif" font-size="62" font-weight="600" letter-spacing="-0.5"><tspan fill="#F3F3F5">Open</tspan><tspan fill="#E5484D">REC</tspan></text>
+</svg>

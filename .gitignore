@@ -1,0 +1,52 @@
+# Build output (build.bat: build\ = x64, build-x86\ = x86) and the release zips / portable folders
+/build/
+/build-x86/
+/dist/
+out/
+CMakeFiles/
+CMakeCache.txt
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+
+# Third-party sources build.bat downloads (pinned versions in build.bat)
+/third_party/imgui/
+/third_party/vulkan-headers/
+/third_party/detours/
+/third_party/aften/
+/third_party/*.zip
+/third_party/*.tar.bz2
+# Measuring tool (PresentMon), downloaded by hand for the verification table
+/third_party/presentmon/
+
+# A portable copy run from the source tree, and local backups of it
+settings.ini
+/presets/
+/backup-config-dist/
+*.settings.keep
+*.presets.keep
+
+# Recordings, exports and test logs
+*.mp4
+*.mkv
+*.mpg
+*.gif
+*.wav
+*.m4a
+*.flac
+*.ac3
+*.log
+*.dmp
+
+# Editors / OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
