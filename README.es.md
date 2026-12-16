@@ -77,9 +77,14 @@ sin servicios en segundo plano.
 
 ## Primeros pasos
 
-1. Descarga la última versión desde la página de **Releases**:
+1. Descarga la última versión desde la página de [**Releases**](https://github.com/Mixomo/OpenREC/releases):
    - `OpenREC-<versión>-win-x64.zip`: Windows 10/11 de 64 bits (recomendado)
    - `OpenREC-<versión>-win-x86.zip`: Windows 10 de 32 bits
+
+   O descarga los mismos archivos desde el [espejo de SourceForge](https://sourceforge.net/projects/openrec/files/):
+
+   [![Descargar OpenREC](https://a.fsdn.com/con/app/sf-download-button)](https://sourceforge.net/projects/openrec/files/latest/download)
+
 2. Extrae la carpeta completa en cualquier sitio donde puedas escribir: Escritorio, Documentos, un USB.
 3. Ejecuta **`OpenREC.exe`**. Sin instalador, sin permisos de administrador y sin runtimes que instalar.
 

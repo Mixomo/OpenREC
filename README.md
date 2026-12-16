@@ -80,6 +80,11 @@ metrics overlay names the API each one uses. It ships as a
 1. Download the latest release from the [**Releases**](https://github.com/Mixomo/OpenREC/releases) page:
    - `OpenREC-<version>-win-x64.zip` — 64-bit Windows 10/11 (recommended)
    - `OpenREC-<version>-win-x86.zip` — 32-bit Windows 10
+
+   Or get the same files from the [SourceForge mirror](https://sourceforge.net/projects/openrec/files/):
+
+   [![Download OpenREC](https://a.fsdn.com/con/app/sf-download-button)](https://sourceforge.net/projects/openrec/files/latest/download)
+
 2. Extract the whole folder anywhere you can write to — Desktop, Documents, a USB drive.
 3. Run **`OpenREC.exe`**. No installer, no administrator rights, no runtime to install.
 
