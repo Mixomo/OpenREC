@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "gif.h"
 
 #include "media_types.h"
@@ -812,7 +813,7 @@ void GifOutputSize(uint32_t srcW, uint32_t srcH, uint32_t height, uint32_t& w, u
 
 uint32_t GifFrameCount(const GifOptions& o, double seconds) {
     if (seconds <= 0) return 0;
-    const double step = (std::clamp<uint32_t>(o.speed, 25, 400) / 100.0) / std::clamp<uint32_t>(o.fps, 1, kGifMaxFps);
+    const double step = (std::clamp<uint32_t>(o.speed, 25, 400) / 100.0) / std::clamp<double>(o.fps, 1.0, kGifMaxFps);
     uint32_t n = static_cast<uint32_t>(std::max(1.0, std::ceil(seconds / step - 1e-6)));
     if (o.maxFrames) n = std::min(n, o.maxFrames);
     return n;
@@ -840,7 +841,7 @@ ExportResult ExportGif(const ExportRequest& req, std::atomic<float>* progress) {
     };
     if (progress) *progress = 0;
     GifOptions o = req.gif;
-    o.fps = std::clamp<uint32_t>(o.fps, 1, kGifMaxFps);
+    o.fps = std::clamp<double>(o.fps, 1.0, kGifMaxFps);
     o.speed = std::clamp<uint32_t>(o.speed, 25, 400);
     o.colors = std::clamp<uint32_t>(o.colors, 2, 256);
     o.tolerance = std::min<uint32_t>(o.tolerance, 48);
@@ -973,8 +974,8 @@ ExportResult ExportGif(const ExportRequest& req, std::atomic<float>* progress) {
     if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa))
         mb = ((static_cast<uint64_t>(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) / (1024.0 * 1024.0);
     wchar_t note[256];
-    swprintf_s(note, L"GIF %u×%u · %u %s (%u %s) · %u fps · %zu %s%s · %.1f MB", ow, oh, frames, trw(L"fotogramas", L"frames"),
-               enc.FramesOut(), trw(L"distintos", L"distinct"), o.fps, perFrame ? visible : globalPal.size(),
+    swprintf_s(note, L"GIF %u×%u · %u %s (%u %s) · %s fps · %zu %s%s · %.1f MB", ow, oh, frames, trw(L"fotogramas", L"frames"),
+               enc.FramesOut(), trw(L"distintos", L"distinct"), FromUtf8(RateText(o.fps)).c_str(), perFrame ? visible : globalPal.size(),
                trw(L"colores", L"colours"), perFrame ? trw(L" por fotograma", L" per frame") : L"", mb);
     r.note = note;
     if (f0.hdr) r.note += trw(L" · HDR convertido a SDR", L" · HDR tone-mapped to SDR");

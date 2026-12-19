@@ -47,6 +47,8 @@ sin servicios en segundo plano.
 | **Teclas y puntero** | Overlay de pulsaciones, atajos y clics; resaltado del puntero y efectos de clic (anillos, toque estilo Android, gota de agua). |
 | **Benchmark** | Mide cada codificador en tu equipo y recomienda códec, fotogramas por segundo y bitrate. |
 | **Herramientas** | Capturas (PNG/JPEG), grabación de solo audio y exportación de pistas, canales o vídeo sin recodificar, y GIF animados. |
+| **Recortar** | Abre la última grabación (o cualquier audio o vídeo) y recorta los dos extremos: forma de onda, reproducción con la barra espaciadora, zoom, y el recorte guardado junto al original. |
+| **Más formatos** | Contenedores MKV, MOV, AVI y WebM y audio MP3 para vídeos, convertidos por el ffmpeg incluido; MP4 con *inicio rápido* para que el vídeo se reproduzca mientras se descarga. |
 | **Nativa y ligera** | Diseño Fluent con Mica, DPI por monitor, español e inglés, versiones de 64 y 32 bits. |
 
 ## Capturas
@@ -198,6 +200,14 @@ La carpeta de la release contiene `OpenREC.exe`, `aften.dll` (el codificador AC-
 
 - **Códecs**: H.264, HEVC Main/Main10 y AV1.
 
+- **Más contenedores** (convertidos por el ffmpeg incluido al terminar la grabación): **MKV**, **MOV**, **AVI**
+  y **WebM**. La grabación se escribe primero en MP4 y luego se convierte: MKV y MOV copian el vídeo tal cual
+  (rápido); AVI solo admite H.264, así que otros códecs se recodifican a H.264; WebM admite VP9/AV1 y Opus,
+  así que su vídeo se recodifica (lento en grabaciones largas).
+
+- **Inicio rápido de MP4** (activado por defecto): el índice del MP4 va al principio del archivo, así que el
+  vídeo se reproduce mientras se descarga o se sube (web, mensajería). Sin efecto en MP4 fragmentado.
+
 - **Contenedores**: MP4, MP4 fragmentado (sigue siendo reproducible tras un cuelgue; solo H.264, así
   que HEVC pasa a MPEG-PS y AV1 a MP4) y MPEG-PS `.mpg` (el escritor MPEG-2 de Windows; una sola pista de
   audio: las pistas por fuente pasan a la mezcla). Las versiones anteriores guardaban estos archivos como
@@ -226,6 +236,10 @@ La carpeta de la release contiene `OpenREC.exe`, `aften.dll` (el codificador AC-
 
 - Todos los deslizadores de la app tienen a su derecha una casilla para escribir el valor exacto (se aplica con Enter,
   Esc cancela) y vuelven a su valor predeterminado con doble clic.
+
+- **MP3 para vídeos**: el audio de un vídeo puede ser MP3 (estéreo, codificado por ffmpeg al terminar la
+  grabación). Su origen es el AAC de la grabación, así que se codifica dos veces; el audio sin pérdidas y el
+  AC-3 conservan su códec y solo se convierten si el contenedor lo exige.
 
 - **Pistas**: solo la mezcla, la mezcla más una pista por fuente, o una pista por fuente.
 
@@ -270,6 +284,14 @@ Pulsaciones, atajos, botones del ratón y rueda, en pantalla y/o en el vídeo, m
 El modo *solo combinaciones* nunca muestra lo que escribes.
 
 ### Herramientas
+
+- **Recortar**: abre automáticamente la última grabación (o cualquier audio o vídeo que importes) y deja
+  recortar los dos extremos libremente sobre una barra con la forma de onda del archivo. El monitor muestra
+  el vídeo con su tamaño, relación de aspecto y tasa de fotogramas originales; la barra espaciadora reproduce
+  el recorte desde el cabezal (el sonido por ffplay, la imagen del vídeo por una tubería de ffmpeg). La barra
+  hace zoom con los botones, el deslizador o la rueda del ratón (alrededor del puntero), y el clic derecho
+  arrastrado desplaza la vista. *Guardar recorte* escribe `nombre-trim.mp4` (vídeo, H.264 + AAC) o
+  `nombre-trim.m4a` (audio) junto al original.
 
 - **Capturas** en PNG o JPEG desde el botón, la bandeja, la barra de grabación o el atajo; mientras se
   graba se toman del propio fotograma grabado.
@@ -456,6 +478,11 @@ Cada archivo se inspeccionó con `ffprobe` y se decodificó completo con `ffmpeg
 
 ## Limitaciones conocidas
 
+- **Formatos con ffmpeg**: MKV, MOV, AVI y WebM dependen del ffmpeg incluido (`ffmpeg.exe`, build GPL); WebM
+  recodifica el vídeo, y FLAC o ALAC dentro de MOV o AVI pasan a ALAC o FLAC (sin pérdida a sin pérdida).
+  La reproducción de Recortar usa `ffplay.exe`, incluido junto a OpenREC.exe; sin él, la reproducción no está
+  disponible.
+
 - **AV1** necesita RTX 40, Radeon RX 7000 o Intel Arc / Core Ultra; **AMD AMF** y la ruta AMD de PawnIO
   comparten el código probado pero no se han verificado en hardware AMD.
 
@@ -535,3 +562,25 @@ comprime. La versión está en `src\version.h`.
   hook de captura de juego): MIT, sin modificar, enlazado estáticamente en el hook.
 
 <div align="right"><a href="#descripción">Volver arriba ↑</a></div>
+
+## Historial de cambios
+
+### 1.0.1 — 2026-12-19
+
+- Página **Recortar**: abre la última grabación (o un audio o vídeo importado) y recorta los dos extremos
+  libremente, con forma de onda, zoom (botones, deslizador, rueda del ratón), desplazamiento con clic derecho,
+  reproducción con la barra espaciadora, el vídeo a su tamaño y tasa de fotogramas originales, y *Guardar recorte*.
+- **Formatos**: contenedores MKV, MOV, AVI y WebM y audio MP3 para vídeos, convertidos por el ffmpeg incluido.
+  El audio sin pérdidas y el AC-3 conservan su códec cuando el contenedor lo permite.
+- Opción de **inicio rápido de MP4**, activada por defecto.
+- **Tasas de fotogramas**: tasas decimales (29,97, 59,94, 143,91…) en el campo escrito y en los presets; los
+  deslizadores se mueven en números enteros.
+- **Campos numéricos**: los ajustes enteros vuelven a aceptar solo enteros, con sus botones − y +; los valores
+  reales (tasa de fotogramas, dB) conservan los decimales.
+- **Valores predeterminados**: salida 1080p, 60 fps, AAC estéreo a 192 kbit/s, bitrate de vídeo de 16 Mbit/s (antes 40).
+- **Benchmark**: recomienda solo H.264 (8 bits) y AAC; un dispositivo 7.1 graba en 5.1.
+- **Correcciones**: un doble clic vuelve a restablecer un deslizador; los nombres de códec de la lista de
+  codificadores se leen en una línea; varios cortes de texto con escalas altas de la interfaz.
+- **Idiomas**: los mensajes de estado de la grabación, los errores de captura, codificador y decodificador, y
+  las etiquetas de los overlays de teclas y métricas ahora aparecen en español cuando la interfaz está en
+  español (antes estaban solo en inglés). Los nombres técnicos se mantienen tal cual.

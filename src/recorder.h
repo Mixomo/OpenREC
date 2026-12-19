@@ -56,7 +56,8 @@ struct RecorderStats {
     std::wstring encoder;           // encoder friendly name
     std::wstring source;            // "Display 1" / window title
     FeedPath path = FeedPath::SystemMemory;
-    uint32_t width = 0, height = 0, fps = 0;
+    uint32_t width = 0, height = 0;
+    double fps = 0;
     bool tenBit = false, hdr10 = false;
     uint32_t audioChannels = 0;
     double seconds = 0;             // recorded (unpaused) time
@@ -117,9 +118,12 @@ private:
     void Decorate(ID3D11Texture2D*& frame, int output = -1);   // output: comparison in separate files
     void SaveScreenshot(ID3D11Texture2D* frame);
     void SetStatus(const std::wstring& s);
+    void ConvertJobs(std::vector<std::pair<std::wstring, std::wstring>> jobs, Settings fs);
 
     std::unique_ptr<Pipeline> pipe_;
     std::thread thread_;
+    std::thread convert_;        // ffmpeg conversion of the MP4 written by the last recording (remux.h)
+    Settings finalSettings_;     // what the user chose: the container and audio the file ends up with
     std::atomic<bool> stop_{false};
     std::atomic<bool> running_{false};
     std::atomic<bool> paused_{false};

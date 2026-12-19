@@ -17,7 +17,8 @@
 
 struct EncoderConfig {
     VideoCodec codec = VideoCodec::HEVC;
-    UINT width = 1920, height = 1080, fps = 60;
+    UINT width = 1920, height = 1080;
+    double fps = 60;          // decimals allowed: 29.97, 59.94
     bool tenBit = false;      // P010 input, Main10 / AV1 10-bit
     bool hdr10 = false;       // BT.2020 + PQ colour signalling (requires tenBit)
     RateControl rateControl = RateControl::VBR;

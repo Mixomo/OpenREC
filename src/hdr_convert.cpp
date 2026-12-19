@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "hdr_convert.h"
 
 #include <windows.h>
@@ -92,7 +93,7 @@ HRESULT CompileSrc(const char* srcText, size_t len, const char* entry, const cha
     HRESULT hr = D3DCompile(srcText, len, "openrec", nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                             &blob, &errors);
     if (FAILED(hr)) {
-        error = L"Shader compile failed";
+        error = trw(L"Falló la compilación del shader", L"Shader compile failed");
         if (errors) {
             std::string msg(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize());
             error += L": " + std::wstring(msg.begin(), msg.end());
@@ -106,7 +107,7 @@ HRESULT Compile(const char* entry, const char* target, ComPtr<ID3DBlob>& blob, s
     HRESULT hr = D3DCompile(kShader, sizeof(kShader) - 1, "scrgb", nullptr, nullptr, entry, target,
                             D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors);
     if (FAILED(hr)) {
-        error = L"HDR shader compile failed";
+        error = trw(L"Falló la compilación del shader HDR", L"HDR shader compile failed");
         if (errors) {
             std::string msg(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize());
             error += L": " + std::wstring(msg.begin(), msg.end());
@@ -125,13 +126,13 @@ bool ScRgbConverter::Init(ID3D11Device* device, bool hdr10, UINT width, UINT hei
     if (FAILED(Compile("VS", "vs_5_0", vsb, error)) || FAILED(Compile("PS", "ps_5_0", psb, error))) return false;
     if (FAILED(device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs_)) ||
         FAILED(device->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps_))) {
-        error = L"HDR shader creation failed";
+        error = trw(L"Falló la creación del shader HDR", L"HDR shader creation failed");
         return false;
     }
     const float params[4] = {sdrWhiteNits / 80.0f, hdr10 ? 1.0f : 0.0f, 0, 0};
     D3D11_BUFFER_DESC bd{sizeof(params), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
     D3D11_SUBRESOURCE_DATA init{params, 0, 0};
-    if (FAILED(device->CreateBuffer(&bd, &init, &constants_))) { error = L"HDR constants failed"; return false; }
+    if (FAILED(device->CreateBuffer(&bd, &init, &constants_))) { error = trw(L"Falló la configuración HDR", L"HDR constants failed"); return false; }
 
     D3D11_TEXTURE2D_DESC td{};
     td.Width = width;
@@ -143,7 +144,7 @@ bool ScRgbConverter::Init(ID3D11Device* device, bool hdr10, UINT width, UINT hei
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     if (FAILED(device->CreateTexture2D(&td, nullptr, &output_)) || FAILED(device->CreateRenderTargetView(output_.Get(), nullptr, &rtv_))) {
-        error = L"HDR conversion target failed";
+        error = trw(L"Falló el destino de conversión HDR", L"HDR conversion target failed");
         return false;
     }
     return true;
@@ -187,20 +188,20 @@ bool Bt2020YuvWriter::Init(ID3D11Device* device, ID3D11Texture2D* source, UINT o
     if (FAILED(device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs_)) ||
         FAILED(device->CreatePixelShader(ysb->GetBufferPointer(), ysb->GetBufferSize(), nullptr, &psY_)) ||
         FAILED(device->CreatePixelShader(uvb->GetBufferPointer(), uvb->GetBufferSize(), nullptr, &psUV_))) {
-        error = L"YCbCr shader creation failed";
+        error = trw(L"Falló la creación del shader YCbCr", L"YCbCr shader creation failed");
         return false;
     }
     const float params[4] = {static_cast<float>(destRect.left), static_cast<float>(destRect.top),
                              static_cast<float>(destRect.right), static_cast<float>(destRect.bottom)};
     D3D11_BUFFER_DESC bd{sizeof(params), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
     D3D11_SUBRESOURCE_DATA init{params, 0, 0};
-    if (FAILED(device->CreateBuffer(&bd, &init, &constants_))) { error = L"YCbCr constants failed"; return false; }
+    if (FAILED(device->CreateBuffer(&bd, &init, &constants_))) { error = trw(L"Falló la configuración YCbCr", L"YCbCr constants failed"); return false; }
     D3D11_SAMPLER_DESC sd{};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
-    if (FAILED(device->CreateSamplerState(&sd, &sampler_))) { error = L"YCbCr sampler failed"; return false; }
-    if (FAILED(device->CreateShaderResourceView(source, nullptr, &srv_))) { error = L"YCbCr source view failed"; return false; }
+    if (FAILED(device->CreateSamplerState(&sd, &sampler_))) { error = trw(L"Falló el muestreador YCbCr", L"YCbCr sampler failed"); return false; }
+    if (FAILED(device->CreateShaderResourceView(source, nullptr, &srv_))) { error = trw(L"Falló la vista de origen YCbCr", L"YCbCr source view failed"); return false; }
     return true;
 }
 

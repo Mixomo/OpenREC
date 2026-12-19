@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "audio.h"
 
 #include <windows.h>
@@ -236,7 +237,7 @@ bool AudioSource::Start(const AudioSourceConfig& cfg, uint32_t channels, uint32_
             }
         }
         if (!pid) {
-            error = cfg.deviceId.empty() ? L"no captured window to take the audio from" : cfg.deviceId + L" is not running";
+            error = cfg.deviceId.empty() ? trw(L"no hay ventana capturada de la que tomar el audio", L"no captured window to take the audio from") : cfg.deviceId + trw(L" no se está ejecutando", L" is not running");
             return false;
         }
         label = cfg.deviceId.empty() ? L"App" : cfg.deviceId;
@@ -244,7 +245,7 @@ bool AudioSource::Start(const AudioSourceConfig& cfg, uint32_t channels, uint32_
         if (FAILED(hr)) {
             wchar_t b[16];
             swprintf(b, 16, L"0x%08X", static_cast<unsigned>(hr));
-            error = L"application audio capture failed " + std::wstring(b) + L" (needs Windows 10 2004 or later)";
+            error = trw(L"falló la captura de audio de la aplicación ", L"application audio capture failed ") + std::wstring(b) + trw(L" (necesita Windows 10 2004 o posterior)", L" (needs Windows 10 2004 or later)");
             return false;
         }
         inChannels_ = 2;   // process loopback is delivered as stereo
@@ -252,17 +253,17 @@ bool AudioSource::Start(const AudioSourceConfig& cfg, uint32_t channels, uint32_
     } else {
         ComPtr<IMMDeviceEnumerator> en;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) {
-            error = L"No audio device enumerator";
+            error = trw(L"No hay enumerador de dispositivos de audio", L"No audio device enumerator");
             return false;
         }
         const bool loopback = cfg.kind == AudioSourceKind::Output;
         ComPtr<IMMDevice> dev;
         hr = cfg.deviceId.empty() ? en->GetDefaultAudioEndpoint(loopback ? eRender : eCapture, eConsole, &dev)
                                   : en->GetDevice(cfg.deviceId.c_str(), &dev);
-        if (FAILED(hr)) { error = L"Audio device not found"; return false; }
+        if (FAILED(hr)) { error = trw(L"No se encontró el dispositivo de audio", L"Audio device not found"); return false; }
         label = FriendlyName(dev.Get());
         if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client))) {
-            error = L"Could not activate audio client";
+            error = trw(L"No se pudo activar el cliente de audio", L"Could not activate audio client");
             return false;
         }
         inChannels_ = channels_;
@@ -277,16 +278,16 @@ bool AudioSource::Start(const AudioSourceConfig& cfg, uint32_t channels, uint32_
         hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2'000'000, 0, &fmt.Format, nullptr);
     }
     if (FAILED(hr)) {
-        error = L"Audio device rejected 48 kHz " + std::to_wstring(inChannels_) + L"-channel capture";
+        error = trw(L"El dispositivo de audio rechazó 48 kHz ", L"Audio device rejected 48 kHz ") + std::to_wstring(inChannels_) + L"-channel capture";
         return false;
     }
     ComPtr<IAudioCaptureClient> capture;
     if (FAILED(client->GetService(IID_PPV_ARGS(&capture)))) {
-        error = L"No capture service on audio device";
+        error = trw(L"El dispositivo de audio no tiene servicio de captura", L"No capture service on audio device");
         return false;
     }
     if (FAILED(client->Start())) {
-        error = L"Could not start audio device";
+        error = trw(L"No se pudo iniciar el dispositivo de audio", L"Could not start audio device");
         return false;
     }
 

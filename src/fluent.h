@@ -37,6 +37,7 @@ namespace fl {
 #define ICON_TOOLS    "\xEE\xA4\x8F"   // E90F (repair)
 #define ICON_GLOBE    "\xEE\x9D\xB4"   // E774
 #define ICON_EDIT     "\xEE\x9C\x8F"   // E70F
+#define ICON_CUT      "\xEE\xA3\x86"   // E8C6 (scissors)
 #define ICON_COLOR    "\xEE\x9E\x90"   // E790
 #define ICON_FONT     "\xEE\xA3\x92"   // E8D2
 #define ICON_DOWNLOAD "\xEE\xA2\x96"   // E896

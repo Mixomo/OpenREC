@@ -152,6 +152,9 @@ cmake -S . -B "%BUILD_DIR%" -G Ninja -DCMAKE_BUILD_TYPE=%BUILD_TYPE% || (
 )
 echo [build] Compiling...
 cmake --build "%BUILD_DIR%" --config %BUILD_TYPE% || (echo [build] ERROR: compile failed. & exit /b 1)
+rem ffmpeg.exe runs as its own process (MKV/MOV/AVI/WebM and MP3 conversion): it sits next to OpenREC.exe.
+if exist "third_party\ffmpeg\ffmpeg.exe" copy /y "third_party\ffmpeg\ffmpeg.exe" "%BUILD_DIR%\" >nul
+if exist "third_party\ffmpeg\ffplay.exe" copy /y "third_party\ffmpeg\ffplay.exe" "%BUILD_DIR%\" >nul
 
 echo.
 set "EXE=%BUILD_DIR%\OpenREC.exe"
@@ -198,6 +201,10 @@ for %%A in (%REL_ARCHES%) do (
         if exist "%%~F" copy /y "%%~F" "!STAGE!\" >nul
     )
     if exist "third_party\aften\COPYING" copy /y "third_party\aften\COPYING" "!STAGE!\licenses\Aften-LGPL-2.1.txt" >nul
+    rem ffmpeg.exe (container conversion, MP3) and its notice
+    if exist "third_party\ffmpeg\ffmpeg.exe" copy /y "third_party\ffmpeg\ffmpeg.exe" "!STAGE!\" >nul
+    if exist "third_party\ffmpeg\ffplay.exe" copy /y "third_party\ffmpeg\ffplay.exe" "!STAGE!\" >nul
+    if exist "third_party\ffmpeg\NOTICE.txt" copy /y "third_party\ffmpeg\NOTICE.txt" "!STAGE!\licenses\ffmpeg-NOTICE.txt" >nul
     copy /y "packaging\OpenREC.portable" "!STAGE!\" >nul
     copy /y "packaging\README.txt" "!STAGE!\" >nul
     copy /y "third_party\imgui\LICENSE.txt" "!STAGE!\licenses\Dear-ImGui-MIT.txt" >nul

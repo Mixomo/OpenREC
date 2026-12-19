@@ -170,7 +170,7 @@ public:
         dev_ = dev;
         dev->GetImmediateContext(&ctx_);
         if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dev5_))) || FAILED(ctx_.As(&ctx4_))) {
-            error = L"Direct3D 11.4 (Windows 10 1703) needed";
+            error = trw(L"Hace falta Direct3D 11.4 (Windows 10 1703)", L"Direct3D 11.4 (Windows 10 1703) needed");
             return false;
         }
         GetWindowThreadProcessId(hwnd, &pid_);
@@ -211,7 +211,7 @@ public:
         if (map_) hdr_ = static_cast<gc::Header*>(MapViewOfFile(map_, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(gc::Header)));
         gc::FrameEventName(name, 64, pid_);
         event_ = CreateEventW(nullptr, FALSE, FALSE, name);
-        if (!hdr_ || !event_) { error = L"shared memory failed"; return false; }
+        if (!hdr_ || !event_) { error = trw(L"falló la memoria compartida", L"shared memory failed"); return false; }
         gc::Header& h = *hdr_;
         if (!existed || h.magic != gc::kMagic || h.version != gc::kVersion) {
             if (existed && h.magic == gc::kMagic && h.version != gc::kVersion) {
@@ -297,7 +297,7 @@ public:
         const UINT hgt = std::max<UINT>(2, srcH_) & ~1u;
         if (!EnsureLatest(dev, w, hgt, fp16 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM) ||
             FAILED(dev->CreateRenderTargetView(latest_.Get(), nullptr, &rtv_))) {
-            error = L"Could not create the game capture texture";
+            error = trw(L"No se pudo crear la textura de captura de juego", L"Could not create the game capture texture");
             return false;
         }
         if (!CreateShaders(error)) return false;
@@ -502,13 +502,13 @@ private:
             FAILED(D3DCompile(kShader, sizeof(kShader) - 1, "gamecap", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &psb, &err)) ||
             FAILED(dev_->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs_)) ||
             FAILED(dev_->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps_))) {
-            error = L"game capture shader failed";
+            error = trw(L"Falló el shader de captura de juego", L"game capture shader failed");
             return false;
         }
         const UINT c[4] = {mode_, 0, 0, 0};
         D3D11_BUFFER_DESC bd{sizeof(c), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
         D3D11_SUBRESOURCE_DATA sd{c, 0, 0};
-        if (FAILED(dev_->CreateBuffer(&bd, &sd, &cb_))) { error = L"game capture constants failed"; return false; }
+        if (FAILED(dev_->CreateBuffer(&bd, &sd, &cb_))) { error = trw(L"Falló la configuración de la captura de juego", L"game capture constants failed"); return false; }
         return true;
     }
 
@@ -667,7 +667,7 @@ bool SetVulkanLayerRegistered(bool on, std::wstring* error) {
         }
     }
     RegCloseKey(key);
-    if (!ok && error) *error = L"could not register the Vulkan layer";
+    if (!ok && error) *error = trw(L"no se pudo registrar la capa Vulkan", L"could not register the Vulkan layer");
     return ok;
 }
 

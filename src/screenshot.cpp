@@ -92,7 +92,7 @@ bool SaveFrameImage(const FrameImage& img, const std::wstring& path, bool png, s
     }
     ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) {
-        error = L"WIC unavailable";
+        error = trw(L"WIC no disponible", L"WIC unavailable");
         return false;
     }
     ComPtr<IWICStream> stream;
@@ -188,7 +188,7 @@ bool TakeScreenshot(const Settings& s, std::wstring& file, std::wstring& error) 
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
     if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, _countof(levels),
                                  D3D11_SDK_VERSION, &dev, nullptr, &ctx))) {
-        error = L"D3D11 device failed";
+        error = trw(L"Falló el dispositivo D3D11", L"D3D11 device failed");
         return false;
     }
     DXGI_OUTPUT_DESC od{};
@@ -214,7 +214,7 @@ bool TakeScreenshot(const Settings& s, std::wstring& file, std::wstring& error) 
         if (!got) std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }
     if (!got) {
-        error = L"no image from the capture";
+        error = trw(L"la captura no dio ninguna imagen", L"no image from the capture");
         return false;
     }
     ID3D11Texture2D* frame = cap->Latest();
@@ -245,7 +245,7 @@ bool TakeScreenshot(const Settings& s, std::wstring& file, std::wstring& error) 
     }
     FrameImage img;
     if (!ReadBack(dev.Get(), ctx.Get(), frame, img)) {
-        error = L"could not read the image back";
+        error = trw(L"no se pudo leer la imagen de vuelta", L"could not read the image back");
         return false;
     }
     img.sdrWhiteNits = SdrWhiteNits(od.DeviceName);

@@ -43,6 +43,8 @@ add_executable(OpenRec WIN32
     src/hdr_convert.cpp
     src/hevc_vui.cpp
     src/recorder.cpp
+    src/remux.cpp
+    src/trim_page.cpp
     ${IMGUI_DIR}/imgui.cpp
     ${IMGUI_DIR}/imgui_draw.cpp
     ${IMGUI_DIR}/imgui_tables.cpp

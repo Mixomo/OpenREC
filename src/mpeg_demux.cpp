@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "mpeg_demux.h"
 
 #include "annexb.h"

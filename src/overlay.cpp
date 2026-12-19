@@ -125,7 +125,7 @@ bool TextKit::Init(std::wstring& error) {
     if (dwrite_) return true;
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                    reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf())))) {
-        error = L"DirectWrite unavailable";
+        error = trw(L"DirectWrite no disponible", L"DirectWrite unavailable");
         return false;
     }
     return true;
@@ -324,7 +324,7 @@ float OverlayPainter::Layout(ID2D1RenderTarget* rt, D2D1_POINT_2F o, const Overl
                 y += H(TextKit::Body) + 2 * k;
             };
             Row(trw(L"Reloj", L"Clock"), Num(sn.gpuMhz, L"%.0f MHz"), b.text.Get(), Num(sn.cpuMhz, L"%.0f MHz"), b.text.Get());
-            Row(L"Temp", Num(sn.gpuTempC, L"%.0f °C"), b.Temp(c, sn.gpuTempC), Num(sn.cpuTempC, L"%.0f °C"), b.Temp(c, sn.cpuTempC));
+            Row(trw(L"Temp.", L"Temp"), Num(sn.gpuTempC, L"%.0f °C"), b.Temp(c, sn.gpuTempC), Num(sn.cpuTempC, L"%.0f °C"), b.Temp(c, sn.cpuTempC));
             Row(trw(L"Potencia", L"Power"), Num(sn.gpuWatts, L"%.0f W"), b.text.Get(), Num(sn.cpuWatts, L"%.0f W"), b.text.Get());
             {
                 std::wstring cu = Num(sn.cpuUsage, L"%.0f %%");
@@ -338,7 +338,7 @@ float OverlayPainter::Layout(ID2D1RenderTarget* rt, D2D1_POINT_2F o, const Overl
                 Row(trw(L"Memoria", L"Memory"), vram, b.Load(c, vp), ram, b.Load(c, rp));
             }
             Row(trw(L"Ventilador", L"Fan"), Num(sn.gpuFanPct, L"%.0f %%"), b.text.Get(), L"—", b.text.Get());
-            Row(L"Hotspot", Num(sn.gpuHotspotC, L"%.0f °C"), b.Temp(c, sn.gpuHotspotC, 10), L"—", b.text.Get());
+            Row(trw(L"Punto caliente", L"Hotspot"), Num(sn.gpuHotspotC, L"%.0f °C"), b.Temp(c, sn.gpuHotspotC, 10), L"—", b.text.Get());
             Row(trw(L"Temp mem", L"Mem temp"), Num(sn.gpuMemTempC, L"%.0f °C"), b.Temp(c, sn.gpuMemTempC, 15), L"—", b.text.Get());
         }
     } else {
@@ -424,7 +424,7 @@ float OverlayPainter::Layout(ID2D1RenderTarget* rt, D2D1_POINT_2F o, const Overl
                 extra.push_back({v, vb});
             };
             if (sn.gpuFanPct >= 0) add(trw(L"Ventilador", L"Fan"), Num(sn.gpuFanPct, L"%.0f %%"), b.text.Get());
-            if (sn.gpuHotspotC >= 0) add(L"Hotspot", Num(sn.gpuHotspotC, L"%.0f °C"), b.Temp(c, sn.gpuHotspotC, 10));
+            if (sn.gpuHotspotC >= 0) add(trw(L"Punto caliente", L"Hotspot"), Num(sn.gpuHotspotC, L"%.0f °C"), b.Temp(c, sn.gpuHotspotC, 10));
             if (sn.gpuMemTempC >= 0) add(trw(L"Memoria", L"Memory"), Num(sn.gpuMemTempC, L"%.0f °C"), b.Temp(c, sn.gpuMemTempC, 15));
             if (!extra.empty()) {
                 Runs(TextKit::Micro, extra, x0, x1, y);
@@ -444,8 +444,7 @@ float OverlayPainter::Layout(ID2D1RenderTarget* rt, D2D1_POINT_2F o, const Overl
             y += H(TextKit::Title) + gap * 0.6f;
         }
         if (c.showCpu && sn.cpuTempC < 0 && sn.cpuWatts < 0) {
-            T(TextKit::Micro, trw(L"Temperatura y W de CPU: activa PawnIO en Hardware, o abre HWiNFO",
-                                  L"CPU temperature & W: enable PawnIO in Hardware, or open HWiNFO"),
+            T(TextKit::Micro, trw(L"Temperatura y W de CPU: activa PawnIO en Hardware, o abre HWiNFO", L"CPU temperature & W: enable PawnIO in Hardware, or open HWiNFO"),
               x0, x1, y, b.label.Get());
             y += H(TextKit::Micro) + gap * 0.4f;
         }
@@ -490,13 +489,13 @@ bool FrameDecorator::Init(ID3D11Device* device, std::wstring& error) {
     D2D1_FACTORY_OPTIONS opts{};
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &opts,
                                  reinterpret_cast<void**>(factory_.GetAddressOf())))) {
-        error = L"Direct2D unavailable";
+        error = trw(L"Direct2D no disponible", L"Direct2D unavailable");
         return false;
     }
     ComPtr<IDXGIDevice> dxgi;
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(factory_->CreateDevice(dxgi.Get(), &device_)) ||
         FAILED(device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &ctx_))) {
-        error = L"Direct2D device creation failed";
+        error = trw(L"Falló la creación del dispositivo Direct2D", L"Direct2D device creation failed");
         return false;
     }
     d3d_ = device;
@@ -681,7 +680,7 @@ bool PanelWindow::Create(HINSTANCE inst, const wchar_t* title, std::wstring& err
                                 WS_EX_NOACTIVATE,
                             wc.lpszClassName, title, WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, this);
     if (!hwnd_) {
-        error = L"panel window creation failed";
+        error = trw(L"Falló la creación de la ventana del panel", L"panel window creation failed");
         return false;
     }
     SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
@@ -700,7 +699,7 @@ bool PanelWindow::Create(HINSTANCE inst, const wchar_t* title, std::wstring& err
                                D3D11_SDK_VERSION, &d3d_, nullptr, nullptr);
     ComPtr<IDXGIDevice> dxgi;
     if (FAILED(hr) || FAILED(d3d_.As(&dxgi))) {
-        error = L"D3D11 unavailable for the overlay";
+        error = trw(L"D3D11 no disponible para el overlay", L"D3D11 unavailable for the overlay");
         Destroy();
         return false;
     }
@@ -709,7 +708,7 @@ bool PanelWindow::Create(HINSTANCE inst, const wchar_t* title, std::wstring& err
                                  reinterpret_cast<void**>(factory_.GetAddressOf()))) ||
         FAILED(factory_->CreateDevice(dxgi.Get(), &d2dDevice_)) ||
         FAILED(d2dDevice_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &ctx_))) {
-        error = L"Direct2D unavailable for the overlay";
+        error = trw(L"Direct2D no disponible para el overlay", L"Direct2D unavailable for the overlay");
         Destroy();
         return false;
     }
@@ -718,7 +717,7 @@ bool PanelWindow::Create(HINSTANCE inst, const wchar_t* title, std::wstring& err
     ComPtr<IDCompositionVisual> visual;
     if (FAILED(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&dc))) || FAILED(dc->CreateTargetForHwnd(hwnd_, TRUE, &target)) ||
         FAILED(dc->CreateVisual(&visual)) || FAILED(target->SetRoot(visual.Get()))) {
-        error = L"DirectComposition unavailable";
+        error = trw(L"DirectComposition no disponible", L"DirectComposition unavailable");
         Destroy();
         return false;
     }

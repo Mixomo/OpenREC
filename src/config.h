@@ -4,7 +4,10 @@
 #include "hw_caps.h"
 #include "i18n.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -14,7 +17,8 @@ enum class AspectMode { Native, Ratio16x9, Ratio16x10, Ratio21x9, Ratio4x3, Rati
 // Width / height of the output for an aspect mode (`native`: the source's own ratio).
 double AspectRatio(AspectMode a, double native);
 // AC3: Dolby Digital, encoded by OpenRec (Ac3Encoder) and muxed as a compressed stream; up to 5.1.
-enum class AudioCodec { AAC, FLAC, ALAC, AC3 };
+// MP3 is encoded by ffmpeg (libmp3lame) after the recording: the recording's own audio is AAC.
+enum class AudioCodec { AAC, FLAC, ALAC, AC3, MP3 };
 enum class OverlayCorner { TopLeft, TopRight, BottomLeft, BottomRight };
 enum class CaptureMode { Display, Window };
 
@@ -25,7 +29,9 @@ inline bool HasAudio(RecordKind k) { return k != RecordKind::VideoOnly; }
 // Video file container (all written by Media Foundation's sink writer). MPEGPS uses Media Foundation's
 // "MPEG-2" sink, which writes an MPEG-2 Program Stream (pack headers 00 00 01 BA, not a transport
 // stream), saved as .mpg. Older OpenRec versions named those files .ts; the settings index is unchanged.
-enum class Container { MP4, FragmentedMP4, MPEGPS };
+// MKV, MOV, AVI and WebM are written by ffmpeg (ffmpeg.exe next to OpenREC.exe): the recording goes to an
+// MP4 first and is converted when it stops (remux.h).
+enum class Container { MP4, FragmentedMP4, MPEGPS, MKV, MOV, AVI, WebM };
 // Audio-only file formats.
 // AC3: Dolby Digital as a raw .ac3 elementary stream, one file per track, up to 5.1.
 enum class AudioFileFormat { M4A_AAC, M4A_ALAC, FLAC, WAV, MP3, AC3 };
@@ -96,8 +102,30 @@ constexpr size_t kMaxBarActions = 8;
 
 enum HotkeyId { kHkToggle, kHkPause, kHkScreenshot, kHkMic, kHkOverlay, kHkInputOverlay, kHkSound, kHkShowApp, kHkAppSound, kHkControlBar, kHkCount };
 
-constexpr uint32_t kMaxFps = 500;
+constexpr double kMaxFps = 500;          // frame rates are real numbers: 29.97, 59.94, 143.91...
 constexpr uint32_t kMaxCompare = 4;
+
+// Frame rate as text, for the settings file and the labels: "60", "29.97", "143.91" (no trailing zeros).
+inline std::string RateText(double fps) {
+    char b[32];
+    snprintf(b, sizeof(b), "%.3f", fps);
+    std::string s = b;
+    if (s.find('.') != std::string::npos) {
+        while (!s.empty() && s.back() == '0') s.pop_back();
+        if (!s.empty() && s.back() == '.') s.pop_back();
+    }
+    return s;
+}
+
+// The same rate as a Media Foundation ratio, to three decimals: 59.94 -> 59940/1000, 60 -> 60/1.
+inline void RateRatio(double fps, uint32_t& num, uint32_t& den) {
+    num = static_cast<uint32_t>(std::max(1.0, std::round(fps * 1000.0)));
+    den = 1000;
+    uint32_t a = num, b = den;
+    while (b) { const uint32_t t = a % b; a = b; b = t; }
+    num /= a;
+    den /= a;
+}
 enum class CompareLayout {
     Off,
     Grid,    // each output is the whole image at full size, in a cell of a bigger video (2 side by side, 3-4 in two rows)
@@ -158,7 +186,7 @@ enum class GifPalette {
 };
 struct GifOptions {
     uint32_t height = 480;       // output height, width follows the video's aspect; 0 = original size
-    uint32_t fps = 15;           // 1..50 (GIF delays are in 1/100 s; browsers slow down anything faster than 50)
+    double fps = 15;             // 1..50 (GIF delays are in 1/100 s; browsers slow down anything faster than 50)
     uint32_t speed = 100;        // playback speed, percent (25..400)
     uint32_t colors = 256;       // 2..256
     GifDither dither = GifDither::FloydSteinberg;
@@ -169,8 +197,8 @@ struct GifOptions {
 };
 // GIF frame times are in 1/100 s: 100 fps (1/100 s each) is the format's limit. Most decoders (browsers,
 // Discord...) show 1/100 s frames as 1/10 s, so above kGifSafeFps a GIF only plays right in some viewers.
-constexpr uint32_t kGifMaxFps = 100;
-constexpr uint32_t kGifSafeFps = 50;
+constexpr double kGifMaxFps = 100;
+constexpr double kGifSafeFps = 50;
 
 // The built-in "Default" preset: not a file (user preset names can never contain '*'); a fresh
 // configuration starts on it.
@@ -198,6 +226,7 @@ struct Settings {
     // Output
     RecordKind recordKind = RecordKind::Video;
     Container container = Container::MP4;
+    bool faststart = true;                   // MP4: index (moov) written first, so the file plays while it downloads or uploads
     AudioFileFormat audioFile = AudioFileFormat::M4A_AAC;
     AudioTracks audioTracks = AudioTracks::Mix;
     bool screenshotPng = true;               // false = JPEG
@@ -208,23 +237,23 @@ struct Settings {
     EncoderMode encoderMode = EncoderMode::Auto;
     std::wstring encoderKey;                 // EncoderInfo::Key(); empty = choose automatically
     RateControl rateControl = RateControl::VBR;
-    uint32_t bitrateKbps = 40000;
+    uint32_t bitrateKbps = 16000;            // 1080p60 H.264: 16 Mbit/s keeps gameplay clean with margin (40 was far above what sharing needs)
     uint32_t qualityLevel = 75;              // 1-100, used by Quality rate control
-    uint32_t fps = 60;                       // any value 1..kMaxFps
+    double fps = 60;                         // any value 1..kMaxFps, decimals allowed (29.97, 59.94...)
     // Frame rate comparison: the same image recorded as 2-4 outputs, each taking a new frame at its own
     // rate: a full-size grid in one video (at the highest rate), strips of one image, or one file each.
     CompareLayout compare = CompareLayout::Off;
     uint32_t compareCount = 2;               // 2..kMaxCompare
-    uint32_t compareFps[kMaxCompare] = {60, 30, 120, 24};
+    double compareFps[kMaxCompare] = {60, 30, 120, 24};
     // Frame rate of the video file: `fps`, or in a comparison the highest output rate.
-    uint32_t RecordingFps() const {
+    double RecordingFps() const {
         if (compare == CompareLayout::Off) return fps;
-        uint32_t m = 1;
+        double m = 1;
         const uint32_t n = compare == CompareLayout::Split ? 2 : compareCount;   // split: A / B halves
         for (uint32_t i = 0; i < n && i < kMaxCompare; ++i) m = compareFps[i] > m ? compareFps[i] : m;
         return m;
     }
-    uint32_t outputHeight = 0;               // 0 = native; otherwise any height, lower or higher (GPU-scaled)
+    uint32_t outputHeight = 1080;            // 0 = native; otherwise any height, lower or higher (GPU-scaled)
     AspectMode aspect = AspectMode::Native;
     bool vsyncCapture = true;                // take frames in step with the display's refresh (no judder)
     bool variableFps = false;                // variable frame rate file: one frame per new image at its real time, `fps` = maximum

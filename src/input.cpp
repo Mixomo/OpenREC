@@ -74,8 +74,8 @@ std::wstring KeyName(UINT vk) {
         case VK_SNAPSHOT: return trw(L"Impr Pant", L"PrtSc");
         case VK_PAUSE: return trw(L"Pausa", L"Pause");
         case VK_APPS: return trw(L"Menú", L"Menu");
-        case VK_NUMLOCK: return L"Num Lock";
-        case VK_SCROLL: return L"Scroll Lock";
+        case VK_NUMLOCK: return trw(L"Bloq Num", L"Num Lock");
+        case VK_SCROLL: return trw(L"Bloq Despl", L"Scroll Lock");
         case VK_VOLUME_MUTE: return trw(L"Silencio", L"Mute");
         case VK_VOLUME_UP: return L"Vol +";
         case VK_VOLUME_DOWN: return L"Vol −";

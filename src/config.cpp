@@ -182,6 +182,7 @@ const char* ToIni(AudioCodec a) {
         case AudioCodec::FLAC: return "flac";
         case AudioCodec::ALAC: return "alac";
         case AudioCodec::AC3: return "ac3";
+        case AudioCodec::MP3: return "mp3";
         default: return "aac";
     }
 }
@@ -190,12 +191,17 @@ const wchar_t* AudioCodecName(AudioCodec a) {
         case AudioCodec::FLAC: return L"FLAC (lossless)";
         case AudioCodec::ALAC: return L"ALAC (lossless)";
         case AudioCodec::AC3: return L"AC-3 (Dolby Digital)";
+        case AudioCodec::MP3: return L"MP3";
         default: return L"AAC";
     }
 }
 const wchar_t* ContainerExt(Container c) {
     switch (c) {
         case Container::MPEGPS: return L".mpg";
+        case Container::MKV: return L".mkv";
+        case Container::MOV: return L".mov";
+        case Container::AVI: return L".avi";
+        case Container::WebM: return L".webm";
         default: return L".mp4";
     }
 }
@@ -318,6 +324,10 @@ Settings Settings::LoadFrom(const std::wstring& path, bool* isOpenRec) {
         if (!has(k)) return def;
         try { return static_cast<uint32_t>(std::stoul(get(k), nullptr, 16)) & 0xFFFFFF; } catch (...) { return def; }
     };
+    auto rate = [&](const char* k, double def, double lo, double hi) {
+        if (!has(k)) return def;
+        try { return std::clamp(std::stod(get(k)), lo, hi); } catch (...) { return def; }
+    };
     auto fraction = [&](const char* k, float def) {
         if (!has(k)) return def;
         try { return std::clamp(std::stof(get(k)), 0.0f, 1.0f); } catch (...) { return def; }
@@ -350,13 +360,13 @@ Settings Settings::LoadFrom(const std::wstring& path, bool* isOpenRec) {
     else if (get("rateControl") == "quality") s.rateControl = RateControl::Quality;
     s.bitrateKbps = u32("bitrateKbps", s.bitrateKbps, 500, 500000);
     s.qualityLevel = u32("quality", s.qualityLevel, 1, 100);
-    s.fps = u32("fps", s.fps, 1, kMaxFps);
+    s.fps = rate("fps", s.fps, 1, kMaxFps);
     if (get("compare") == "grid") s.compare = CompareLayout::Grid;
     else if (get("compare") == "split") s.compare = CompareLayout::Split;
     else if (get("compare") == "files") s.compare = CompareLayout::Files;
     s.compareCount = u32("compareCount", s.compareCount, 2, kMaxCompare);
     for (uint32_t i = 0; i < kMaxCompare; ++i)
-        s.compareFps[i] = u32(("compareFps" + std::to_string(i)).c_str(), s.compareFps[i], 1, kMaxFps);
+        s.compareFps[i] = rate(("compareFps" + std::to_string(i)).c_str(), s.compareFps[i], 1, kMaxFps);
     s.outputHeight = u32("outputHeight", 0, 0, 8192);
     s.captureMode = get("captureMode") == "window" ? CaptureMode::Window : CaptureMode::Display;
     s.windowExe = FromUtf8(get("windowExe"));
@@ -386,14 +396,15 @@ Settings Settings::LoadFrom(const std::wstring& path, bool* isOpenRec) {
     s.recordKind = get("recordKind") == "audio"       ? RecordKind::AudioOnly
                    : get("recordKind") == "videoonly" ? RecordKind::VideoOnly
                                                       : RecordKind::Video;
-    s.container = static_cast<Container>(u32("container", 0, 0, 2));
+    s.container = static_cast<Container>(u32("container", 0, 0, 6));
+    s.faststart = flag("faststart", s.faststart);
     s.audioFile = static_cast<AudioFileFormat>(u32("audioFile", 0, 0, 5));
     s.audioTracks = static_cast<AudioTracks>(u32("audioTracks", 0, 0, 2));
     s.screenshotPng = flag("screenshotPng", s.screenshotPng);
     {
         GifOptions& gf = s.gif;
         gf.height = u32("gifHeight", gf.height, 0, 8192);
-        gf.fps = u32("gifFps", gf.fps, 1, kGifMaxFps);
+        gf.fps = rate("gifFps", gf.fps, 1, kGifMaxFps);
         gf.speed = u32("gifSpeed", gf.speed, 25, 400);
         gf.colors = u32("gifColors", gf.colors, 2, 256);
         gf.dither = static_cast<GifDither>(u32("gifDither", static_cast<uint32_t>(gf.dither), 0, 2));
@@ -434,6 +445,7 @@ Settings Settings::LoadFrom(const std::wstring& path, bool* isOpenRec) {
     if (get("audioCodec") == "flac") s.audioCodec = AudioCodec::FLAC;
     else if (get("audioCodec") == "alac") s.audioCodec = AudioCodec::ALAC;
     else if (get("audioCodec") == "ac3") s.audioCodec = AudioCodec::AC3;
+    else if (get("audioCodec") == "mp3") s.audioCodec = AudioCodec::MP3;
     {
         const uint32_t k = ParseU32(get("ac3BitrateKbps"), 0);
         s.ac3BitrateKbps = (k == 192 || k == 256 || k == 384 || k == 448 || k == 640) ? k : 0;
@@ -533,10 +545,10 @@ bool Settings::SaveTo(const std::wstring& path) const {
     out << "rateControl=" << ToIni(rateControl) << "\n";
     out << "bitrateKbps=" << bitrateKbps << "\n";
     out << "quality=" << qualityLevel << "\n";
-    out << "fps=" << fps << "\n";
+    out << "fps=" << RateText(fps) << "\n";
     out << "compare=" << (compare == CompareLayout::Grid ? "grid" : compare == CompareLayout::Split ? "split" : compare == CompareLayout::Files ? "files" : "off") << "\n";
     out << "compareCount=" << compareCount << "\n";
-    for (uint32_t i = 0; i < kMaxCompare; ++i) out << "compareFps" << i << "=" << compareFps[i] << "\n";
+    for (uint32_t i = 0; i < kMaxCompare; ++i) out << "compareFps" << i << "=" << RateText(compareFps[i]) << "\n";
     out << "outputHeight=" << outputHeight << "\n";
     out << "aspect=" << ToIni(aspect) << "\n";
     out << "tenBit=" << (tenBit ? 1 : 0) << "\n";
@@ -554,10 +566,11 @@ bool Settings::SaveTo(const std::wstring& path) const {
     out << "clickEffect=" << (clickEffect == ClickEffect::Touch ? "touch" : clickEffect == ClickEffect::Ripple ? "ripple" : "rings") << "\n";
     out << "recordKind=" << (recordKind == RecordKind::AudioOnly ? "audio" : recordKind == RecordKind::VideoOnly ? "videoonly" : "video") << "\n";
     out << "container=" << static_cast<int>(container) << "\n";
+    out << "faststart=" << (faststart ? 1 : 0) << "\n";
     out << "audioFile=" << static_cast<int>(audioFile) << "\n";
     out << "audioTracks=" << static_cast<int>(audioTracks) << "\n";
     out << "screenshotPng=" << (screenshotPng ? 1 : 0) << "\n";
-    out << "gifHeight=" << gif.height << "\ngifFps=" << gif.fps << "\ngifSpeed=" << gif.speed << "\ngifColors=" << gif.colors
+    out << "gifHeight=" << gif.height << "\ngifFps=" << RateText(gif.fps) <<"\ngifSpeed=" << gif.speed << "\ngifColors=" << gif.colors
         << "\ngifDither=" << static_cast<int>(gif.dither) << "\ngifPalette=" << static_cast<int>(gif.palette)
         << "\ngifTolerance=" << gif.tolerance << "\ngifLoops=" << gif.loops << "\ngifMaxFrames=" << gif.maxFrames << "\n";
     out << "audioSources=" << audioSources.size() << "\n";

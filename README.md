@@ -47,6 +47,8 @@ metrics overlay names the API each one uses. It ships as a
 | **Keys & pointer** | Key presses, shortcuts and clicks overlay; pointer highlight and click effects (rings, Android-style touch, water drop). |
 | **Benchmark** | Measures every encoder on your hardware and recommends codec, frame rate and bitrate. |
 | **Tools** | Screenshots (PNG/JPEG), audio-only recording, export of tracks, channels or video without re-encoding, and animated GIFs. |
+| **Trim** | Opens the last recording (or any audio or video file) and cuts both ends: waveform, playback with the space bar, zoom, and a saved cut next to the original. |
+| **More formats** | MKV, MOV, AVI and WebM containers and MP3 audio for videos, converted by the bundled ffmpeg; MP4 *fast start* so the file plays while it downloads. |
 | **Native & light** | Fluent design with Mica, per-monitor DPI, English and Spanish, x64 and 32-bit builds. |
 
 ## Screenshots
@@ -200,6 +202,14 @@ marker, a short `README.txt` and the third-party licences.
   MPEG-PS and AV1 to MP4) and MPEG-PS `.mpg` (Windows' MPEG-2 writer; single audio track — per-source
   tracks fall back to the mix). Older versions saved these files as `.ts`, but they are MPEG-PS too.
 
+- **More containers** (converted by the bundled ffmpeg when the recording stops): **MKV**, **MOV**, **AVI**
+  and **WebM**. The recording is first written as an MP4 and then converted: MKV and MOV copy the video
+  as is (fast); AVI takes only H.264, so other codecs are re-encoded to it; WebM takes VP9/AV1 and Opus, so
+  its video is re-encoded (slow for long recordings).
+
+- **MP4 fast start** (on by default): the MP4 index is written at the start of the file, so the video plays
+  while it downloads or uploads (web, messaging). No effect on fragmented MP4.
+
 - **Encoders**: every encoder each GPU's driver exposes plus Windows' software encoders. Each one is
   test-opened in 8 and 10 bit at start-up; those the chip cannot run are marked and skipped.
 
@@ -223,6 +233,10 @@ marker, a short `README.txt` and the third-party licences.
 
 - Every slider in the app has a box on its right to type the exact value (applied with Enter, Esc cancels) and goes back
   to its default value with a double click.
+
+- **MP3 for videos**: the audio of a video file can be MP3 (stereo, encoded by ffmpeg when the recording
+  stops). Its source is the AAC of the recording, so it is encoded twice; lossless and AC-3 audio keep
+  their own codec, converted only when the container asks for it.
 
 - **Tracks**: the mix only, the mix plus one track per source, or one track per source.
 
@@ -265,6 +279,13 @@ Key presses, shortcuts, mouse buttons and the scroll wheel, on screen and/or in 
 resizable. A *shortcuts only* mode never shows what you type.
 
 ### Tools
+
+- **Trim**: opens the last recording automatically (or any audio or video file you import) and lets you
+  cut both ends freely on a bar with the file's waveform. The monitor shows the video at its own size,
+  aspect ratio and frame rate; the space bar plays the cut from the playhead (sound through ffplay, the
+  picture of a video from an ffmpeg pipe). The bar zooms with the buttons, the slider or the mouse wheel
+  (around the pointer), and right-drag pans. *Save cut* writes `name-trim.mp4` (video, H.264 + AAC) or
+  `name-trim.m4a` (audio) next to the original.
 
 - **Screenshots** in PNG or JPEG from the button, tray, recording bar or hotkey; while recording they are
   taken from the recorded frame itself.
@@ -448,6 +469,10 @@ Every output file was inspected with `ffprobe` and fully decoded with `ffmpeg` w
 
 ## Known limitations
 
+- **ffmpeg formats**: MKV, MOV, AVI and WebM depend on the bundled ffmpeg (`ffmpeg.exe`, GPL build); WebM
+  re-encodes the video, and FLAC or ALAC inside MOV or AVI become ALAC or FLAC (lossless to lossless).
+  Trim's playback uses `ffplay.exe`, bundled next to OpenREC.exe; without it, playback is disabled.
+
 - **AV1** requires RTX 40, Radeon RX 7000 or Intel Arc / Core Ultra; **AMD AMF** and the AMD PawnIO path
   share the tested code paths but have not been verified on AMD hardware.
 
@@ -525,3 +550,24 @@ zips it. The version lives in `src\version.h`.
   capture hook) — MIT, unmodified, linked statically into the hook.
 
 <div align="right"><a href="#overview">Back to top ↑</a></div>
+
+## Changelog
+
+### 1.0.1 — 2026-12-19
+
+- **Trim** page: opens the last recording (or an imported audio or video file) and cuts both ends freely,
+  with the waveform, zoom (buttons, slider, mouse wheel), right-drag pan, playback with the space bar, the
+  video at its native size and frame rate, and *Save cut*.
+- **Formats**: MKV, MOV, AVI and WebM containers and MP3 audio for videos, converted by the bundled ffmpeg.
+  Lossless and AC-3 audio keep their codec where the container allows it.
+- **MP4 fast start** option, on by default.
+- **Frame rates**: decimal rates (29.97, 59.94, 143.91…) in the typed field and in the presets; the sliders
+  move in whole numbers.
+- **Numeric fields**: whole-number settings accept only integers again, with their − and + buttons; real
+  values (frame rate, dB) keep decimals.
+- **Defaults**: 1080p output, 60 fps, AAC stereo at 192 kbit/s, video bitrate 16 Mbit/s (was 40).
+- **Benchmark**: recommends H.264 (8-bit) and AAC only; a 7.1 device records 5.1.
+- **Fixes**: a double click resets a slider again; codec names in the encoder list read on one line; several
+  text cuts at high UI scales.
+- **Languages**: recording status messages, capture / encoder / decoder errors and the key and metric overlay
+  labels now appear in Spanish when the UI is in Spanish (they were English only). Technical names stay as they are.

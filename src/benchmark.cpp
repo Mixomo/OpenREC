@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "benchmark.h"
 
 #include "video_encoder.h"
@@ -289,9 +290,11 @@ BenchResult RunBenchmark(const HwCaps& caps, const DisplayInfo& display, const A
     Recommendation& rec = r.rec;
     const uint32_t hz = display.refreshHz ? display.refreshHz : 60;
     rec.fps = std::min<uint32_t>(60, hz);
+    // Only H.264 8-bit is recommended: it plays everywhere (phones, messengers, browsers, every OS). HEVC,
+    // AV1 and 10-bit stay available by hand in the settings.
     std::vector<const EncoderBenchResult*> order;
     for (const auto& b : r.encoders)
-        if (b.fps > 0) order.push_back(&b);
+        if (b.fps > 0 && b.codec == VideoCodec::H264) order.push_back(&b);
     std::stable_sort(order.begin(), order.end(), [](const EncoderBenchResult* a, const EncoderBenchResult* b) {
         if (a->hardware != b->hardware) return a->hardware;
         if (CodecRank(a->codec) != CodecRank(b->codec)) return CodecRank(a->codec) < CodecRank(b->codec);
@@ -345,11 +348,12 @@ BenchResult RunBenchmark(const HwCaps& caps, const DisplayInfo& display, const A
     }
     // Audio: follow the default output device's layout (a 5.1 / 7.1 setup records in surround).
     const uint32_t ch = outputDevice.channels;
-    rec.audioChannels = ch >= 8 ? 8 : ch >= 6 ? 6 : 2;
-    rec.audioCodec = rec.audioChannels == 8 ? AudioCodec::FLAC : AudioCodec::AAC;   // AAC tops out at 5.1 here
+    // AAC (the format every player and messenger reads) tops out at 5.1 here: a 7.1 device records 5.1.
+    rec.audioChannels = ch >= 6 ? 6 : 2;
+    rec.audioCodec = AudioCodec::AAC;
     if (!outputDevice.name.empty())
         rec.notes.push_back(trw(L"Audio: ", L"Audio: ") + outputDevice.name + L" (" + std::to_wstring(ch) + trw(L" canales) → ", L" channels) → ") +
-                            (rec.audioChannels == 8 ? L"7.1 FLAC" : rec.audioChannels == 6 ? L"5.1 AAC" : trw(L"estéreo AAC", L"stereo AAC")) + L".");
+                            (rec.audioChannels == 6 ? L"5.1 AAC" : trw(L"estéreo AAC", L"stereo AAC")) + L".");
     r.seconds = Since(start);
     if (progress) *progress = 1.0f;
     return r;

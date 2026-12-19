@@ -1,4 +1,6 @@
+#include "i18n.h"
 #include "video_encoder.h"
+#include "media_types.h"
 
 #include <windows.h>
 #include <d3d10_1.h>    // ID3D10Multithread
@@ -50,14 +52,14 @@ bool VideoEncoder::Open(IMFActivate* activate, ID3D11Device* device, const Encod
     Close();
     cfg_ = cfg;
     if (cfg_.codec == VideoCodec::H264 && cfg_.tenBit) {
-        error = L"H.264 10-bit is not supported by Windows encoders; use HEVC or AV1";
+        error = trw(L"Windows no admite H.264 de 10 bits; usa HEVC o AV1", L"H.264 10-bit is not supported by Windows encoders; use HEVC or AV1");
         return false;
     }
     activate_ = activate;
     activate_->AddRef();
 
     HRESULT hr = activate_->ActivateObject(IID_PPV_ARGS(&mft_));
-    if (FAILED(hr)) { error = L"Could not start the encoder " + Hex(hr); return false; }
+    if (FAILED(hr)) { error = trw(L"No se pudo iniciar el codificador ", L"Could not start the encoder ") + Hex(hr); return false; }
 
     ComPtr<IMFAttributes> attrs;
     mft_->GetAttributes(&attrs);   // software MFTs may not expose attributes
@@ -65,7 +67,7 @@ bool VideoEncoder::Open(IMFActivate* activate, ID3D11Device* device, const Encod
         UINT32 isAsync = 0;
         if (SUCCEEDED(attrs->GetUINT32(MF_TRANSFORM_ASYNC, &isAsync)) && isAsync) {
             attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
-            if (FAILED(mft_.As(&events_))) { error = L"Async encoder without event generator"; return false; }
+            if (FAILED(mft_.As(&events_))) { error = trw(L"Codificador asíncrono sin generador de eventos", L"Async encoder without event generator"); return false; }
             async_ = true;
         }
         UINT32 aware = 0;
@@ -97,7 +99,7 @@ bool VideoEncoder::Open(IMFActivate* activate, ID3D11Device* device, const Encod
 
     mft_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
     hr = mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
-    if (FAILED(hr)) { error = L"Encoder refused to start streaming " + Hex(hr); return false; }
+    if (FAILED(hr)) { error = trw(L"El codificador no quiso empezar el flujo ", L"Encoder refused to start streaming ") + Hex(hr); return false; }
     mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
     streaming_ = true;
     return true;
@@ -129,7 +131,7 @@ HRESULT VideoEncoder::ConfigureCodecApi() {
             set(CODECAPI_AVEncCommonQuality, cfg_.quality);
             break;
     }
-    set(CODECAPI_AVEncMPVGOPSize, cfg_.fps * 2);           // keyframe every 2 s (seekable, edit friendly)
+    set(CODECAPI_AVEncMPVGOPSize, static_cast<UINT32>(std::lround(cfg_.fps * 2)));           // keyframe every 2 s (seekable, edit friendly)
     set(CODECAPI_AVEncMPVDefaultBPictureCount, 0);        // no B-frames: lower latency, simpler muxing
     // Colour signalling written into the bitstream (VUI / sequence header). Media-type colour
     // attributes are enough for NVENC, other encoders only honour these. The eAVEncVideoColor*
@@ -153,7 +155,7 @@ HRESULT VideoEncoder::SetTypes(std::wstring& error) {
     out->SetGUID(MF_MT_SUBTYPE, OutputSubtype(cfg_.codec));
     out->SetUINT32(MF_MT_AVG_BITRATE, cfg_.bitrateKbps * 1000);
     MFSetAttributeSize(out.Get(), MF_MT_FRAME_SIZE, cfg_.width, cfg_.height);
-    MFSetAttributeRatio(out.Get(), MF_MT_FRAME_RATE, cfg_.fps, 1);
+    SetFrameRate(out.Get(), cfg_.fps);
     MFSetAttributeRatio(out.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     out->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     switch (cfg_.codec) {
@@ -170,7 +172,7 @@ HRESULT VideoEncoder::SetTypes(std::wstring& error) {
         hr = mft_->SetOutputType(outId_, out.Get(), 0);
     }
     if (FAILED(hr)) {
-        error = std::wstring(L"Encoder rejected the ") + ShortName(cfg_.codec) + (cfg_.tenBit ? L" 10-bit" : L"") +
+        error = std::wstring(trw(L"El codificador rechazó el ", L"Encoder rejected the ")) + ShortName(cfg_.codec) + (cfg_.tenBit ? L" 10-bit" : L"") +
                 L" output type " + Hex(hr);
         return hr;
     }
@@ -181,7 +183,7 @@ HRESULT VideoEncoder::SetTypes(std::wstring& error) {
     in->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     in->SetGUID(MF_MT_SUBTYPE, inSub);
     MFSetAttributeSize(in.Get(), MF_MT_FRAME_SIZE, cfg_.width, cfg_.height);
-    MFSetAttributeRatio(in.Get(), MF_MT_FRAME_RATE, cfg_.fps, 1);
+    SetFrameRate(in.Get(), cfg_.fps);
     MFSetAttributeRatio(in.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     in->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     SetColour(in.Get(), cfg_);
@@ -195,7 +197,7 @@ HRESULT VideoEncoder::SetTypes(std::wstring& error) {
             avail->GetGUID(MF_MT_SUBTYPE, &sub);
             if (sub != inSub) continue;
             MFSetAttributeSize(avail.Get(), MF_MT_FRAME_SIZE, cfg_.width, cfg_.height);
-            MFSetAttributeRatio(avail.Get(), MF_MT_FRAME_RATE, cfg_.fps, 1);
+            SetFrameRate(avail.Get(), cfg_.fps);
             SetColour(avail.Get(), cfg_);
             hr = mft_->SetInputType(inId_, avail.Get(), 0);
             if (FAILED(hr)) {
@@ -206,7 +208,7 @@ HRESULT VideoEncoder::SetTypes(std::wstring& error) {
         }
     }
     if (FAILED(hr)) {
-        error = std::wstring(L"Encoder rejected the ") + (cfg_.tenBit ? L"P010" : L"NV12") + L" input " + Hex(hr);
+        error = std::wstring(trw(L"El codificador rechazó el ", L"Encoder rejected the ")) + (cfg_.tenBit ? L"P010" : L"NV12") + L" input " + Hex(hr);
         return hr;
     }
     return S_OK;

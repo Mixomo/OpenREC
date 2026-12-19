@@ -604,13 +604,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ------------------------------------------------------------------ shared helpers (app.h)
 
+// The renderer's device (editor previews are textures on it). Outside the anonymous namespace: app.h declares it.
+ID3D11Device* UiDevice() { return g_dev.Get(); }
+ID3D11DeviceContext* UiContext() { return g_ctx.Get(); }
+
 bool Probing() { return g.probe.valid(); }
 
 bool BenchmarkRunning() { return g.benchJob.valid(); }
 
 namespace {
 const wchar_t* const kPageArgs[] = {L"--page=record", L"--page=video",   L"--page=audio", L"--page=overlay", L"--page=input",
-                                    L"--page=hotkeys", L"--page=tools", L"--page=settings", L"--page=hardware"};
+                                    L"--page=hotkeys", L"--page=tools", L"--page=settings", L"--page=hardware", L"--page=trim"};
 static_assert(sizeof(kPageArgs) / sizeof(kPageArgs[0]) == static_cast<size_t>(Page::Count));
 } // namespace
 

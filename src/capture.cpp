@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "capture.h"
 
 #include <dwmapi.h>
@@ -97,12 +98,12 @@ public:
         if (FAILED(hr) || !dup_) {
             wchar_t b[16];
             swprintf(b, 16, L"0x%08X", static_cast<unsigned>(hr));
-            error = L"Desktop duplication failed " + std::wstring(b) + L" (another capture may own this display)";
+            error = trw(L"Falló la duplicación del escritorio ", L"Desktop duplication failed ") + std::wstring(b) + trw(L" (otra captura puede estar usando esta pantalla)", L" (another capture may own this display)");
             return false;
         }
         bool lost = false;
         for (int i = 0; i < 30 && !latest_; ++i) Grab(100, lost);
-        if (!latest_) { error = L"No desktop image received"; return false; }
+        if (!latest_) { error = trw(L"No se recibió imagen del escritorio", L"No desktop image received"); return false; }
         return true;
     }
 
@@ -159,7 +160,7 @@ public:
             auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
             winrt::check_hresult(interop->CreateForWindow(hwnd, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(item_)));
         } catch (const winrt::hresult_error& e) {
-            error = L"Window capture failed: " + std::wstring(e.message());
+            error = trw(L"La captura de ventana falló: ", L"Window capture failed: ") + std::wstring(e.message());
             return false;
         }
         return Start(dev, fp16, error);
@@ -174,7 +175,7 @@ public:
             auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
             winrt::check_hresult(interop->CreateForMonitor(monitor, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(item_)));
         } catch (const winrt::hresult_error& e) {
-            error = L"Display capture failed: " + std::wstring(e.message());
+            error = trw(L"La captura de pantalla falló: ", L"Display capture failed: ") + std::wstring(e.message());
             return false;
         }
         if (!Start(dev, fp16, error)) return false;
@@ -183,7 +184,7 @@ public:
             if (Acquire(lost)) return true;
             Sleep(10);
         }
-        error = L"No desktop image received";
+        error = trw(L"No se recibió imagen del escritorio", L"No desktop image received");
         return false;
     }
 
@@ -205,7 +206,7 @@ private:
             const UINT w = std::max<UINT>(2, static_cast<UINT>(size_.Width)) & ~1u;
             const UINT h = std::max<UINT>(2, static_cast<UINT>(size_.Height)) & ~1u;
             if (!EnsureLatest(dev, w, h, fp16 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM)) {
-                error = L"Could not create the window capture texture";
+                error = trw(L"No se pudo crear la textura de captura de ventana", L"Could not create the window capture texture");
                 return false;
             }
             dev->CreateRenderTargetView(latest_.Get(), nullptr, &rtv_);
@@ -223,7 +224,7 @@ private:
             closed_ = item_.Closed(winrt::auto_revoke, [this](auto&&, auto&&) { closedFlag_ = true; });
             session_.StartCapture();
         } catch (const winrt::hresult_error& e) {
-            error = L"Capture failed: " + std::wstring(e.message());
+            error = trw(L"La captura falló: ", L"Capture failed: ") + std::wstring(e.message());
             return false;
         }
         return true;
@@ -361,9 +362,9 @@ std::unique_ptr<CaptureSource> CreateDisplayCapture(ID3D11Device* dev, IDXGIOutp
 }
 
 std::unique_ptr<CaptureSource> CreateWindowCapture(ID3D11Device* dev, HWND hwnd, bool fp16, std::wstring& error) {
-    if (!WindowCaptureSupported()) { error = L"Window capture needs Windows 10 1903 or later"; return nullptr; }
-    if (!IsWindow(hwnd)) { error = L"The window to capture is gone"; return nullptr; }
-    if (IsIconic(hwnd)) { error = L"The window is minimised; restore it before recording"; return nullptr; }
+    if (!WindowCaptureSupported()) { error = trw(L"La captura de ventana necesita Windows 10 1903 o posterior", L"Window capture needs Windows 10 1903 or later"); return nullptr; }
+    if (!IsWindow(hwnd)) { error = trw(L"La ventana a capturar ya no existe", L"The window to capture is gone"); return nullptr; }
+    if (IsIconic(hwnd)) { error = trw(L"La ventana está minimizada; restáurala antes de grabar", L"The window is minimised; restore it before recording"); return nullptr; }
     auto c = std::make_unique<WindowCapture>();
     if (!c->Init(dev, hwnd, fp16, error)) return nullptr;
     return c;

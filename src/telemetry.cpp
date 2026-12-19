@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "telemetry.h"
 
 #include <objbase.h>
@@ -149,7 +150,7 @@ struct Telemetry::Etw {
         lf.Context = this;
         trace = OpenTraceW(&lf);
         if (trace == INVALID_PROCESSTRACE_HANDLE) {
-            error = L"ETW OpenTrace failed";
+            error = trw(L"Falló ETW OpenTrace", L"ETW OpenTrace failed");
             Stop();
             return false;
         }

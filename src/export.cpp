@@ -1,3 +1,4 @@
+#include "i18n.h"
 #include "export.h"
 
 #include "annexb.h"

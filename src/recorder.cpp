@@ -13,6 +13,7 @@
 #include "overlay.h"
 #include "hevc_vui.h"
 #include "media_types.h"
+#include "remux.h"
 #include "screenshot.h"
 #include "video_encoder.h"
 
@@ -285,13 +286,13 @@ const EncoderInfo* ChooseEncoder(const Settings& s, const HwCaps& hw, uint64_t c
 
     if (s.encoderMode == EncoderMode::Software) {
         if (!swList.empty()) return swList.front();
-        error = std::wstring(L"Windows has no software ") + ShortName(s.codec) + L" encoder; use a hardware encoder";
+        error = std::wstring(trw(L"Windows no tiene codificador por software ", L"Windows has no software ")) + ShortName(s.codec) + trw(L"; usa uno por hardware", L" encoder; use a hardware encoder");
         return nullptr;
     }
     if (!s.encoderKey.empty()) {
         for (auto* e : rejected)
             if (e->Key() == s.encoderKey) {
-                error = e->friendlyName + L" is declared by the driver but does not work on this GPU: " + e->probeError;
+                error = e->friendlyName + trw(L" lo declara el driver, pero no funciona en esta GPU: ", L" is declared by the driver but does not work on this GPU: ") + e->probeError;
                 return nullptr;
             }
         for (auto* e : list)
@@ -301,7 +302,7 @@ const EncoderInfo* ChooseEncoder(const Settings& s, const HwCaps& hw, uint64_t c
         if (e->adapterLuid == captureLuid) return e;   // same GPU as the display: zero-copy
     if (!hwList.empty()) return hwList.front();
     if (s.encoderMode == EncoderMode::Auto && !swList.empty()) return swList.front();
-    error = std::wstring(L"No working hardware ") + ShortName(s.codec) + L" encoder on this PC";
+    error = std::wstring(trw(L"No hay codificador por hardware ", L"No working hardware ")) + ShortName(s.codec) + trw(L" en este PC", L" encoder on this PC");
     if (!rejected.empty())
         error += L" (" + rejected.front()->friendlyName + L" is declared by the driver but failed: " +
                  rejected.front()->probeError + L")";
@@ -318,7 +319,7 @@ struct PoolSurface {
 // through the regular encoder and file) has its own encoder and file, fed from the same capture.
 struct Recorder::SideOut {
     uint32_t output = 0;                   // index in Settings::compareFps
-    uint32_t fps = 60;
+    double fps = 60;
     VideoEncoder enc;
     std::vector<PoolSurface> pool;
     ComPtr<IMFSinkWriter> writer;
@@ -510,7 +511,8 @@ struct Recorder::Pipeline {
     std::vector<int16_t> audioPcm;
     uint64_t audioWritten = 0;
     // geometry
-    UINT srcW = 0, srcH = 0, outW = 0, outH = 0, fps = 60;
+    UINT srcW = 0, srcH = 0, outW = 0, outH = 0;
+    double fps = 60;
     bool tenBit = false, hdr10 = false;
     bool fixHevcColour = true;   // patch the SPS VUI when the encoder leaves colour out
     std::wstring file;
@@ -566,7 +568,13 @@ HRESULT WriteTrack(AudioTrackOut& t, IMFSample* pcm, uint32_t channels) {
 }  // namespace
 
 Recorder::Recorder() = default;
-Recorder::~Recorder() { Stop(); }
+Recorder::~Recorder() {
+    Stop();
+    if (convert_.joinable()) convert_.join();
+}
+
+// The status line of a running recording starts with "Recording" (or its Spanish form): recognised in both.
+static bool IsRecordingStatus(const std::wstring& s) { return s.rfind(L"Recording", 0) == 0 || s.rfind(L"Grabando", 0) == 0; }
 
 void Recorder::SetStatus(const std::wstring& s) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -593,7 +601,21 @@ std::wstring Recorder::TakeScreenshotResult() {
 
 bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, std::wstring& error) {
     Stop();
+    if (convert_.joinable()) convert_.join();   // the previous recording may still be converting
+    if (NeedsFfmpeg(s) && !FfmpegAvailable()) {
+        error = trw(L"Este formato necesita ffmpeg.exe junto a OpenREC.exe, y no está.",
+                    L"This format needs ffmpeg.exe next to OpenREC.exe, and it is missing.");
+        return false;
+    }
+    // ffmpeg formats: record an MP4 with AAC, and convert it when the recording stops (see ConvertJobs).
+    finalSettings_ = s;
     settings_ = s;
+    if (NeedsFfmpeg(s)) {
+        settings_.container = Container::MP4;
+        // MP3 cannot be written into the MP4 by Media Foundation: it is encoded from AAC (lossy again).
+        // The lossless and AC-3 codecs go into the MP4 as they are, so the conversion copies them.
+        if (s.audioCodec == AudioCodec::MP3) settings_.audioCodec = AudioCodec::AAC;
+    }
     // Windows' fragmented-MP4 sink only takes H.264. HEVC goes to MPEG-PS instead (also readable after
     // a crash); AV1 to a regular MP4.
     if (settings_.container == Container::FragmentedMP4 && settings_.codec != VideoCodec::H264)
@@ -612,7 +634,7 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
     shotRequested_ = false;
     pipe_ = std::make_unique<Pipeline>();
     Pipeline& p = *pipe_;
-    p.fps = std::clamp<UINT>(s.RecordingFps(), 1, kMaxFps);   // a comparison runs at its highest rate
+    p.fps = std::clamp(s.RecordingFps(), 1.0, kMaxFps);   // a comparison runs at its highest rate
     // Variable frame rate: one frame per new image, stamped with when it was presented; `fps` is the most
     // it takes. In a comparison each output still takes images at its own rate, and the video (or each
     // file) holds them at the times they were presented.
@@ -629,7 +651,7 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
     p.windowMode = s.captureMode == CaptureMode::Window;
     if (p.windowMode) {
         hwnd = FindCaptureWindow(s.windowExe, s.windowTitle);
-        if (!hwnd) return fail(L"Window not found: " + (s.windowTitle.empty() ? s.windowExe : s.windowTitle) + L" (is it open?)");
+        if (!hwnd) return fail(trw(L"No se encontró la ventana: ", L"Window not found: ") + (s.windowTitle.empty() ? s.windowExe : s.windowTitle) + trw(L" (¿está abierta?)", L" (is it open?)"));
         displayIndex = DisplayIndexForWindow(hwnd);
         wchar_t title[256] = {};
         GetWindowTextW(hwnd, title, 256);
@@ -639,7 +661,7 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
     }
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<IDXGIOutput> output;
-    if (!FindOutput(displayIndex, adapter, output)) return fail(L"Selected display not found");
+    if (!FindOutput(displayIndex, adapter, output)) return fail(trw(L"No se encontró la pantalla seleccionada", L"Selected display not found"));
     DXGI_ADAPTER_DESC1 ad{};
     adapter->GetDesc1(&ad);
     p.captureLuid = PackLuid(ad.AdapterLuid);
@@ -650,7 +672,7 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
         p.origin = POINT{od.DesktopCoordinates.left, od.DesktopCoordinates.top};
     }
     HRESULT hr = CreateDevice(adapter.Get(), p.dev, p.ctx);
-    if (FAILED(hr)) return fail(L"D3D11 device failed " + Hex(hr));
+    if (FAILED(hr)) return fail(trw(L"Falló el dispositivo D3D11 ", L"D3D11 device failed ") + Hex(hr));
 
     // With Windows HDR on, capture FP16 scRGB (8-bit would be a clipped copy); on SDR displays
     // BGRA8, FP16 would only cost bandwidth.
@@ -761,7 +783,7 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
             LUID luid{static_cast<DWORD>(info->adapterLuid & 0xFFFFFFFF), static_cast<LONG>(info->adapterLuid >> 32)};
             if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&f4))) || FAILED(f4->EnumAdapterByLuid(luid, IID_PPV_ARGS(&encAdapter))) ||
                 FAILED(CreateDevice(encAdapter.Get(), p.encDev, p.encCtx)))
-                return fail(L"Could not open the encoder's GPU");
+                return fail(trw(L"No se pudo abrir la GPU del codificador", L"Could not open the encoder's GPU"));
             encoderDevice = p.encDev.Get();
             p.path = FeedPath::CrossAdapter;
         }
@@ -787,18 +809,18 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
     p.dev.As(&p.vdev);
     p.ctx.As(&p.vctx);
     p.ctx.As(&p.vctx1);
-    if (!p.vdev || !p.vctx || !p.vctx1) return fail(L"Video Processor not available");
+    if (!p.vdev || !p.vctx || !p.vctx1) return fail(trw(L"Video Processor no disponible", L"Video Processor not available"));
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd{};
     cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-    cd.InputFrameRate = {p.fps, 1};
+    RateRatio(p.fps, cd.InputFrameRate.Numerator, cd.InputFrameRate.Denominator);
     cd.InputWidth = p.srcW;
     cd.InputHeight = p.srcH;
-    cd.OutputFrameRate = {p.fps, 1};
+    cd.OutputFrameRate = cd.InputFrameRate;
     cd.OutputWidth = p.outW;
     cd.OutputHeight = p.outH;
     cd.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
     if (FAILED(p.vdev->CreateVideoProcessorEnumerator(&cd, &p.venum)) || FAILED(p.vdev->CreateVideoProcessor(p.venum.Get(), 0, &p.vp)))
-        return fail(L"Video Processor creation failed");
+        return fail(trw(L"Falló la creación del Video Processor", L"Video Processor creation failed"));
 
     // Decorations (pointer, metrics, keys) are drawn on a per-frame copy so a static image never
     // accumulates them. They can be switched on and off while recording.
@@ -813,7 +835,7 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
         p.decorReady = p.decor.Init(p.dev.Get(), decErr) && p.ovPainter.Init(decErr) && p.inputText.Init(decErr) &&
                        SUCCEEDED(p.dev->CreateTexture2D(&cdsc, nullptr, &p.composite));
         if (p.decorReady) vpInput = p.composite.Get();
-        else SetStatus(L"Overlay / pointer drawing unavailable: " + decErr);
+        else SetStatus(trw(L"Dibujo de overlay / puntero no disponible: ", L"Overlay / pointer drawing unavailable: ") + decErr);
         if (s.compare != CompareLayout::Off) {   // frame rate comparison: composed before the decorations
             if (!p.decorReady) return fail(trw(L"Comparación de fotogramas no disponible: ", L"Frame rate comparison unavailable: ") + decErr);
             if (!p.cmp.Init(p.dev.Get(), ld, s.compare, s.compareCount, s.compareFps, p.fps, decErr)) return fail(decErr);
@@ -838,7 +860,7 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd{};
     ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
     hr = p.vdev->CreateVideoProcessorInputView(vpInput, p.venum.Get(), &ivd, &p.ivIn);
-    if (FAILED(hr)) return fail(L"Video Processor input view failed " + Hex(hr));
+    if (FAILED(hr)) return fail(trw(L"Falló la vista de entrada del Video Processor ", L"Video Processor input view failed ") + Hex(hr));
 
     const DXGI_COLOR_SPACE_TYPE inCS = (inputFP16 && p.hdr10) ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
                                                               : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -863,33 +885,34 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_RENDER_TARGET;
     if (p.path != FeedPath::ZeroCopy) {
-        if (FAILED(p.dev->CreateTexture2D(&td, nullptr, &p.convTarget))) return fail(L"Could not create conversion target");
+        if (FAILED(p.dev->CreateTexture2D(&td, nullptr, &p.convTarget))) return fail(trw(L"No se pudo crear el destino de conversión", L"Could not create conversion target"));
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd{};
         ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
         if (FAILED(p.vdev->CreateVideoProcessorOutputView(p.convTarget.Get(), p.venum.Get(), &ovd, &p.convView)))
-            return fail(L"Video Processor output view failed");
+            return fail(trw(L"Falló la vista de salida del Video Processor", L"Video Processor output view failed"));
         D3D11_TEXTURE2D_DESC sd = td;
         sd.Usage = D3D11_USAGE_STAGING;
         sd.BindFlags = 0;
         sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(p.dev->CreateTexture2D(&sd, nullptr, &p.staging))) return fail(L"Could not create readback texture");
+        if (FAILED(p.dev->CreateTexture2D(&sd, nullptr, &p.staging))) return fail(trw(L"No se pudo crear la textura de lectura", L"Could not create readback texture"));
     }
     if (p.path == FeedPath::CrossAdapter) {
         D3D11_TEXTURE2D_DESC ud = td;
         ud.Usage = D3D11_USAGE_STAGING;
         ud.BindFlags = 0;
         ud.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(p.encDev->CreateTexture2D(&ud, nullptr, &p.upload))) return fail(L"Could not create upload texture");
+        if (FAILED(p.encDev->CreateTexture2D(&ud, nullptr, &p.upload))) return fail(trw(L"No se pudo crear la textura de subida", L"Could not create upload texture"));
     }
 
     // ---- output file, audio -------------------------------------------------------------
-    p.file = s.ResolvedOutputDir() + L"\\" + FileStamp() + ContainerExt(settings_.container);
+    // An ffmpeg recording writes "<name>-rec.mp4"; the converted file takes the name without "-rec".
+    p.file = s.ResolvedOutputDir() + L"\\" + FileStamp() + (NeedsFfmpeg(s) ? L"-rec" : L"") + ContainerExt(settings_.container);
     if (s.compare == CompareLayout::Files) {
         // One file per output, named after its rate; the fastest one goes through the main encoder.
         const std::wstring ext = ContainerExt(settings_.container);
         const std::wstring stem = p.file.substr(0, p.file.size() - ext.size());
         auto name = [&](uint32_t i) {
-            return stem + L"_" + std::to_wstring(i + 1) + L"-" + std::to_wstring(p.cmp.Fps(i)) + L"fps" + ext;
+            return stem + L"_" + std::to_wstring(i + 1) + L"-" + FromUtf8(RateText(p.cmp.Fps(i))) + L"fps" + ext;
         };
         for (uint32_t i = 1; i < p.cmp.Count(); ++i)
             if (p.cmp.Fps(i) > p.cmp.Fps(p.mainOut)) p.mainOut = i;
@@ -944,9 +967,9 @@ bool Recorder::Start(const Settings& s, const HwCaps& hw, Telemetry* telemetry, 
         stats_.hdr10 = p.hdr10;
         stats_.audioChannels = p.hasAudio ? p.channels : 0;
         if (status_.empty())
-            status_ = L"Recording " + std::wstring(ShortName(s.codec)) + (p.hdr10 ? L" HDR10" : p.tenBit ? L" 10-bit" : L"") +
-                      L" " + std::to_wstring(p.outW) + L"x" + std::to_wstring(p.outH) + L" @ " + std::to_wstring(p.fps) +
-                      L" fps with " + info->friendlyName + L" (" + ToString(p.path) + L")";
+            status_ = std::wstring(trw(L"Grabando ", L"Recording ")) + std::wstring(ShortName(s.codec)) + (p.hdr10 ? L" HDR10" : p.tenBit ? L" 10-bit" : L"") +
+                      L" " + std::to_wstring(p.outW) + L"x" + std::to_wstring(p.outH) + L" @ " + FromUtf8(RateText(p.fps)) +
+                      std::wstring(trw(L" fps con ", L" fps with ")) + info->friendlyName + L" (" + ToString(p.path) + L")";
     }
     running_ = true;
     thread_ = std::thread([this] { Worker(); });
@@ -961,7 +984,7 @@ HRESULT Recorder::CreateMuxer(IMFSample* first) {
     MFCreateMediaType(&vt);
     cur->CopyAllItems(vt.Get());
     MFSetAttributeSize(vt.Get(), MF_MT_FRAME_SIZE, p.outW, p.outH);
-    MFSetAttributeRatio(vt.Get(), MF_MT_FRAME_RATE, p.fps, 1);
+    SetFrameRate(vt.Get(), p.fps);
 
     UINT32 blobSize = 0;
     if (settings_.codec == VideoCodec::HEVC && p.fixHevcColour && SUCCEEDED(vt->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &blobSize)) &&
@@ -986,7 +1009,7 @@ HRESULT Recorder::CreateMuxer(IMFSample* first) {
         }
     }
 
-    hr = CreateWriter(p.file, ContainerGuid(settings_.container), p.writer);
+    hr = CreateWriter(p.file, ContainerGuid(settings_.container), p.writer, settings_.faststart);
     if (FAILED(hr)) { SetStatus(L"Could not create the output file " + Hex(hr)); return hr; }
     hr = p.writer->AddStream(vt.Get(), &p.vidStream);
     if (SUCCEEDED(hr)) hr = p.writer->SetInputMediaType(p.vidStream, vt.Get(), nullptr);
@@ -1006,15 +1029,15 @@ HRESULT Recorder::CreateMuxer(IMFSample* first) {
                 p.pendingAudio.clear();   // track indices change: the first few ms are dropped
                 return CreateMuxer(first);
             }
-            SetStatus(std::wstring(L"Audio disabled: ") + AudioCodecName(settings_.audioCodec) + L" " + std::to_wstring(p.channels) +
-                      L" ch not supported by this container " + Hex(hr));
+            SetStatus(std::wstring(trw(L"Audio desactivado: ", L"Audio disabled: ")) + AudioCodecName(settings_.audioCodec) + L" " + std::to_wstring(p.channels) +
+                      std::wstring(trw(L" canales no admitidos por este contenedor ", L" ch not supported by this container ")) + Hex(hr));
             p.hasAudio = false;
             p.pendingAudio.clear();
             return CreateMuxer(first);
         }
     }
     hr = p.writer->BeginWriting();
-    if (FAILED(hr)) { SetStatus(L"The file writer failed to start " + Hex(hr)); return hr; }
+    if (FAILED(hr)) { SetStatus(std::wstring(trw(L"El escritor de archivos no pudo iniciarse ", L"The file writer failed to start ")) + Hex(hr)); return hr; }
     for (auto& [track, smp] : p.pendingAudio)
         if (track < p.tracks.size()) WriteTrack(p.tracks[track], smp.Get(), p.channels);
     p.pendingAudio.clear();
@@ -1144,7 +1167,7 @@ bool Recorder::StartAudioOnly(const Settings& s, std::wstring& error) {
         if (rawAc3 && !p.tracks.empty())
             stats_.encoder = std::wstring(L"AC-3 ") + p.tracks.front().ac3->BackendName() + L" " + std::to_wstring(p.tracks.front().ac3->Kbps()) + L" kbit/s";
         stats_.audioChannels = p.channels;
-        if (status_.empty()) status_ = std::wstring(L"Recording audio to ") + p.file;
+        if (status_.empty()) status_ = std::wstring(trw(L"Grabando audio en ", L"Recording audio to ")) + p.file;
     }
     running_ = true;
     thread_ = std::thread([this] { AudioWorker(); });
@@ -1241,7 +1264,7 @@ HRESULT Recorder::OnSideEncoded(SideOut& o, IMFSample* sample) {
         MFCreateMediaType(&vt);
         cur->CopyAllItems(vt.Get());
         MFSetAttributeSize(vt.Get(), MF_MT_FRAME_SIZE, p.outW, p.outH);
-        MFSetAttributeRatio(vt.Get(), MF_MT_FRAME_RATE, o.fps, 1);
+        SetFrameRate(vt.Get(), o.fps);
         UINT32 blobSize = 0;
         if (settings_.codec == VideoCodec::HEVC && p.fixHevcColour && SUCCEEDED(vt->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &blobSize)) &&
             blobSize > 0) {
@@ -1267,7 +1290,7 @@ HRESULT Recorder::OnSideEncoded(SideOut& o, IMFSample* sample) {
         }
         for (int attempt = 0; attempt < 2 && !o.writer; ++attempt) {
             const bool withAudio = attempt == 0 && p.hasAudio;
-            hr = CreateWriter(o.file, ContainerGuid(settings_.container), o.writer);
+            hr = CreateWriter(o.file, ContainerGuid(settings_.container), o.writer, settings_.faststart);
             if (FAILED(hr)) { SetStatus(L"Could not create the output file " + Hex(hr)); return hr; }
             hr = o.writer->AddStream(vt.Get(), &o.vidStream);
             if (SUCCEEDED(hr)) hr = o.writer->SetInputMediaType(o.vidStream, vt.Get(), nullptr);
@@ -1283,7 +1306,7 @@ HRESULT Recorder::OnSideEncoded(SideOut& o, IMFSample* sample) {
                 o.audio = true;
             }
             hr = o.writer->BeginWriting();
-            if (FAILED(hr)) { SetStatus(L"The file writer failed to start " + Hex(hr)); o.writer.Reset(); return hr; }
+            if (FAILED(hr)) { SetStatus(std::wstring(trw(L"El escritor de archivos no pudo iniciarse ", L"The file writer failed to start ")) + Hex(hr)); o.writer.Reset(); return hr; }
         }
         if (!o.writer) return E_FAIL;
         for (auto& e : o.early) {
@@ -1310,7 +1333,7 @@ void Recorder::WriteAudioUpTo(uint64_t videoIndex) {
     if (!p.hasAudio) return;
     // pulled AudioSource::kLatencyFrames late so the sources' jitter buffers are full (no clicks);
     // Stop() writes the last stretch
-    const uint64_t at = videoIndex * kAudioRate / p.fps;
+    const uint64_t at = static_cast<uint64_t>(videoIndex * kAudioRate / p.fps);
     if (at <= AudioSource::kLatencyFrames) return;
     const uint64_t target = at - AudioSource::kLatencyFrames;
     if (target <= p.audioWritten) return;
@@ -1371,11 +1394,11 @@ static void CopyPlanes(uint8_t* dst, UINT dstPitch, const uint8_t* src, UINT src
 
 bool Recorder::SubmitFrame(uint64_t index, SideOut* side, LONGLONG at) {
     Pipeline& p = *pipe_;
-    const UINT fps = side ? side->fps : p.fps;
+    const double fps = side ? side->fps : p.fps;
     std::vector<PoolSurface>& pool = side ? side->pool : p.pool;
     VideoEncoder& enc = side ? side->enc : p.enc;
-    const LONGLONG t = at >= 0 ? at : static_cast<LONGLONG>(index) * 10'000'000LL / fps;
-    const LONGLONG dur = 10'000'000LL / fps;
+    const LONGLONG t = at >= 0 ? at : static_cast<LONGLONG>(index * 10'000'000 / fps);
+    const LONGLONG dur = static_cast<LONGLONG>(10'000'000 / fps);
     D3D11_VIDEO_PROCESSOR_STREAM stream{};
     stream.Enable = TRUE;
     stream.pInputSurface = p.ivIn.Get();
@@ -1458,11 +1481,13 @@ bool Recorder::SubmitFrame(uint64_t index, SideOut* side, LONGLONG at) {
     HRESULT hr = enc.Encode(smp.Get());
     if (hr == MF_E_NOTACCEPTING) return false;   // encoder busy for a moment: this frame is dropped, recording goes on
     if (FAILED(hr)) {
-        const std::wstring which = side ? L" (" + std::to_wstring(side->fps) + L" fps output)"
-                                        : p.cmpOn && p.cmp.Layout() == CompareLayout::Files ? L" (" + std::to_wstring(p.fps) + L" fps output)"
+        const std::wstring which = side ? L" (" + FromUtf8(RateText(side->fps)) + L" fps output)"
+                                        : p.cmpOn && p.cmp.Layout() == CompareLayout::Files ? L" (" + FromUtf8(RateText(p.fps)) + L" fps output)"
                                                                                            : std::wstring();
-        SetStatus(hr == MF_E_TRANSFORM_ASYNC_LOCKED ? L"The encoder stopped responding for 10 s" + which + L"; recording stopped"
-                                                    : L"Encoder error " + Hex(hr) + which);
+        SetStatus(hr == MF_E_TRANSFORM_ASYNC_LOCKED
+                      ? std::wstring(trw(L"El codificador dejó de responder durante 10 s", L"The encoder stopped responding for 10 s")) + which +
+                            trw(L"; grabación detenida", L"; recording stopped")
+                      : std::wstring(trw(L"Error del codificador ", L"Encoder error ")) + Hex(hr) + which);
         stop_ = true;
         return false;
     }
@@ -1850,6 +1875,26 @@ void Recorder::SaveScreenshot(ID3D11Texture2D* frame) {
     }).detach();
 }
 
+// Worker thread: converts each MP4 the recording wrote to its final file, and deletes the MP4 after a
+// successful conversion (a failed one stays on disk, so nothing is lost).
+void Recorder::ConvertJobs(std::vector<std::pair<std::wstring, std::wstring>> jobs, Settings fs) {
+    const uint32_t kbps = fs.audioCodec == AudioCodec::AC3 ? (fs.ac3BitrateKbps ? fs.ac3BitrateKbps : 448) : fs.aacBitrateKbps;
+    std::wstring done, failed, error;
+    for (const auto& j : jobs) {
+        std::wstring err;
+        if (ConvertWithFfmpeg(j.first, j.second, fs.container, fs.codec, fs.audioCodec, kbps, fs.faststart, err)) {
+            DeleteFileW(j.first.c_str());
+            done += (done.empty() ? L"" : L", ") + j.second;
+        } else {
+            failed += (failed.empty() ? L"" : L", ") + j.first;
+            error = err;
+        }
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (failed.empty()) status_ = std::wstring(trw(L"Guardado: ", L"Saved: ")) + done;
+    else status_ = trw(L"No se pudo convertir (queda el MP4): ", L"Could not convert (the MP4 is kept): ") + failed + L"  |  " + error;
+}
+
 void Recorder::Stop() {
     if (!pipe_) return;
     stop_ = true;
@@ -1858,10 +1903,10 @@ void Recorder::Stop() {
     // the audio still held back by the sources' jitter buffers
     if ((p.audioOnly || p.hasAudio) && !paused_ && p.audioWritten > 0) WriteAudioFrames(AudioSource::kLatencyFrames);
     HRESULT hr = p.audioOnly ? S_OK : p.enc.Drain();
-    if (FAILED(hr)) SetStatus(L"Encoder drain failed " + Hex(hr));
+    if (FAILED(hr)) SetStatus(std::wstring(trw(L"Falló el vaciado del codificador ", L"Encoder drain failed ")) + Hex(hr));
     if (p.heldVideo) WriteHeld(p.heldVideo, nullptr, [this](IMFSample* s) { return WriteMainVideo(s); });
     for (auto& o : p.sides) {
-        if (FAILED(o->enc.Drain())) SetStatus(L"Encoder drain failed (" + o->file + L")");
+        if (FAILED(o->enc.Drain())) SetStatus(std::wstring(trw(L"Falló el vaciado del codificador (", L"Encoder drain failed (")) + o->file + L")");
         SideOut& so = *o;
         if (so.held && so.writer) WriteHeld(so.held, nullptr, [this, &so](IMFSample* s) { return WriteSideVideo(so, s); });
     }
@@ -1869,7 +1914,7 @@ void Recorder::Stop() {
     // AC-3 tracks: flush the encoder's last frames before the files are closed.
     for (auto& t : p.tracks)
         if (t.ac3) {
-            if (!t.ac3->Finish(t.ac3Bytes) || FAILED(EmitAc3(t))) SetStatus(L"AC-3: could not write the last frames");
+            if (!t.ac3->Finish(t.ac3Bytes) || FAILED(EmitAc3(t))) SetStatus(trw(L"AC-3: no se pudieron escribir los últimos fotogramas", L"AC-3: could not write the last frames"));
             t.raw.reset();
         }
     if (p.inputHeld) {
@@ -1883,9 +1928,9 @@ void Recorder::Stop() {
         std::wstring files;
         for (const auto& f : p.audioFiles) files += (files.empty() ? L"" : L", ") + f;
         std::lock_guard<std::mutex> lock(mutex_);
-        if (FAILED(fin)) status_ = L"Finalize failed " + Hex(fin);
-        else if (status_.rfind(L"Recording", 0) == 0 || status_.empty()) status_ = L"Saved: " + files;
-        else status_ += L"  |  Saved: " + files;
+        if (FAILED(fin)) status_ = std::wstring(trw(L"Falló la finalización ", L"Finalize failed ")) + Hex(fin);
+        else if (IsRecordingStatus(status_) || status_.empty()) status_ = std::wstring(trw(L"Guardado: ", L"Saved: ")) + files;
+        else status_ += std::wstring(L"  |  ") + trw(L"Guardado: ", L"Saved: ") + files;
     } else if (p.writer) {
         hr = p.writer->Finalize();
         // comparison in separate files: every file, in output order
@@ -1898,15 +1943,26 @@ void Recorder::Stop() {
             o->writer.Reset();
         }
         std::sort(saved.begin(), saved.end());
+        if (NeedsFfmpeg(finalSettings_) && SUCCEEDED(hr)) {
+            // Convert in the background: WebM re-encodes the video, which takes a while.
+            std::vector<std::pair<std::wstring, std::wstring>> jobs;   // (the MP4 written, the final file)
+            for (const auto& f : saved) jobs.push_back({f.second, ConvertedName(f.second, finalSettings_.container)});
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                status_ = trw(L"Convirtiendo con ffmpeg…", L"Converting with ffmpeg…");
+            }
+            convert_ = std::thread([this, jobs] { ConvertJobs(jobs, finalSettings_); });
+        } else {
         std::wstring files;
         for (const auto& f : saved) files += (files.empty() ? L"" : L", ") + f.second;
         std::lock_guard<std::mutex> lock(mutex_);
-        if (FAILED(hr)) status_ = L"Finalize failed " + Hex(hr);
-        else if (status_.rfind(L"Recording", 0) == 0 || status_.empty()) status_ = L"Saved: " + files;
-        else status_ += L"  |  Saved: " + files;
+        if (FAILED(hr)) status_ = std::wstring(trw(L"Falló la finalización ", L"Finalize failed ")) + Hex(hr);
+        else if (IsRecordingStatus(status_) || status_.empty()) status_ = std::wstring(trw(L"Guardado: ", L"Saved: ")) + files;
+        else status_ += std::wstring(L"  |  ") + trw(L"Guardado: ", L"Saved: ") + files;
+        }
     } else {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (status_.rfind(L"Recording", 0) == 0) status_ = L"Nothing was encoded; no file written";
+        if (IsRecordingStatus(status_)) status_ = trw(L"No se codificó nada; no se escribió ningún archivo", L"Nothing was encoded; no file written");
     }
     p.writer.Reset();
     p.enc.Close();

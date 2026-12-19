@@ -5,6 +5,7 @@
 #include "cursor.h"
 #include "fluent.h"
 #include "pawnio.h"
+#include "remux.h"
 
 #include <shellapi.h>
 
@@ -77,10 +78,19 @@ void SameLineIfFits(const char* label, float width = 0) {
 }
 
 // Double click on the slider just drawn puts it back to its default value. Returns true when it did.
-bool ResetOnDoubleClick() {
+// Tooltip after a control: double click resets it.
+void ResetTip() {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !ImGui::IsItemActive())
         ImGui::SetTooltip("%s", tr("Doble clic: valor predeterminado", "Double click: default value"));
-    return ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+}
+
+// Double click on the control about to be drawn (a rectangle of `size` at the cursor). Checked BEFORE the
+// control: a slider held by the mouse keeps dragging the value back over a reset made after it in the same
+// frame, so on a double click the slider is skipped (a dummy of the same size keeps the layout) and the
+// value is reset.
+bool DoubleClickIn(ImVec2 size) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    return ImGui::IsMouseHoveringRect(p, ImVec2(p.x + size.x, p.y + size.y)) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
 }
 
 // Width of the keyboard field next to a slider: room for the widest value plus padding.
@@ -96,26 +106,65 @@ float SliderPart(float width, float fieldW) {
 }
 
 // Keyboard field for a value: what is typed applies on Enter or when the field loses focus (Esc cancels).
-// The value being typed lives in the state storage so a half-typed number never reaches the setting.
-template <typename T, typename Draw>
-bool ValueField(const char* id, T& v, T lo, T hi, float w, Draw draw) {
+// Whole-number settings (T integral) accept only whole numbers and get the +/- step buttons when `step` > 0.
+// Real settings (fps, dB, seconds) accept decimals (29.97, 59.94...). The value being typed lives in the state
+// storage so a half-typed number never reaches the setting.
+template <typename T>
+bool ValueField(const char* id, T& v, T lo, T hi, float w, const char* fmt, int step = 0, int stepFast = 0) {
     ImGuiStorage* st = ImGui::GetStateStorage();
     const ImGuiID key = ImGui::GetID("##typed");
-    const bool editing = st->GetBool(key ^ 0x9E3779B9u, false);
-    T tmp = editing ? static_cast<T>(st->GetFloat(key, static_cast<float>(v))) : v;
-    ImGui::SetNextItemWidth(w);
-    draw(id, &tmp);
-    const bool active = ImGui::IsItemActive();
-    st->SetBool(key ^ 0x9E3779B9u, active);
-    st->SetFloat(key, static_cast<float>(tmp));
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !active)
-        ImGui::SetTooltip("%s", tr("Escribe un valor y pulsa Enter", "Type a value and press Enter"));
-    if (ImGui::IsItemDeactivatedAfterEdit()) {
-        const T nv = std::clamp(tmp, lo, hi);
-        if (nv != v) { v = nv; return true; }
+    const ImGuiID flagKey = key ^ 0x9E3779B9u;
+    const bool editing = st->GetBool(flagKey, false);
+    if constexpr (std::is_integral<T>::value) {
+        // Whole numbers: clamp only when the edit is finished (or a button was pressed), so a half-typed value
+        // such as "1" on the way to "120" is not clamped mid-typing.
+        int tmp = editing ? st->GetInt(key, static_cast<int>(v)) : static_cast<int>(v);
+        // Text field plus optional −/+ buttons (Ctrl = stepFast), like the InputInt they replace.
+        const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+        const float btn = ImGui::GetFrameHeight();
+        const bool buttons = step > 0;
+        ImGui::SetNextItemWidth(buttons ? w - 2 * (btn + spacing) : w);
+        const bool changed = ImGui::InputInt(id, &tmp, 0, 0);
+        const bool typing = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !typing)
+            ImGui::SetTooltip("%s", tr("Escribe un número entero y pulsa Enter", "Type a whole number and press Enter"));
+        bool stepped = false;
+        if (buttons) {
+            const int delta = ImGui::GetIO().KeyCtrl ? stepFast : step;
+            ImGui::SameLine(0, spacing);
+            ImGui::PushID(id);
+            if (ImGui::Button("-", ImVec2(btn, btn))) { tmp -= delta; stepped = true; }
+            ImGui::SameLine(0, spacing);
+            if (ImGui::Button("+", ImVec2(btn, btn))) { tmp += delta; stepped = true; }
+            ImGui::PopID();
+        }
+        st->SetBool(flagKey, typing);
+        st->SetInt(key, tmp);
+        if (!typing && (changed || stepped || editing)) {
+            const T nv = static_cast<T>(std::clamp(tmp, static_cast<int>(lo), static_cast<int>(hi)));
+            if (nv != v) { v = nv; return true; }
+        }
+        return false;
+    } else {
+        float tmp = editing ? st->GetFloat(key, static_cast<float>(v)) : static_cast<float>(v);
+        ImGui::SetNextItemWidth(w);
+        ImGui::InputFloat(id, &tmp, 0, 0, fmt);
+        const bool active = ImGui::IsItemActive();
+        st->SetBool(flagKey, active);
+        st->SetFloat(key, tmp);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && !active)
+            ImGui::SetTooltip("%s", tr("Escribe un valor (decimales con punto, p. ej. 59.94) y pulsa Enter",
+                                       "Type a value (decimals with a point, e.g. 59.94) and press Enter"));
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            const double nv = std::clamp(static_cast<double>(tmp), static_cast<double>(lo), static_cast<double>(hi));
+            if (nv != static_cast<double>(v)) { v = static_cast<T>(nv); return true; }
+        }
+        return false;
     }
-    return false;
 }
+
+// Frame rates and the like: rounded to thousandths, so typed and dragged values stay exact (59.94, 143.91).
+double Thousandths(double x) { return std::round(x * 1000.0) / 1000.0; }
 
 // Slider with a keyboard field on its right; double click on the slider restores the default.
 // `width` covers both. Returns true on any change; `committed` (optional) is set only when the change is
@@ -125,22 +174,28 @@ bool SliderI(const char* id, int& v, int lo, int hi, const char* fmt, float widt
     char widest[16];
     snprintf(widest, sizeof(widest), "%d", std::max(std::abs(lo), std::abs(hi)) * (lo < 0 ? -1 : 1));
     const float fieldW = FieldWidth(widest);
+    const float sw = SliderPart(width, fieldW), sh = ImGui::GetFrameHeight();
     ImGui::PushID(id);
     bool changed = false;
-    ImGui::SetNextItemWidth(SliderPart(width, fieldW));
-    int x = v;
-    if (ImGui::SliderInt("##s", &x, lo, hi, fmt, flags | ImGuiSliderFlags_AlwaysClamp)) {
-        v = std::clamp(x, lo, hi);
-        changed = true;
-    }
-    if (committed && ImGui::IsItemDeactivatedAfterEdit()) *committed = true;
-    if (ResetOnDoubleClick() && v != def) {
-        v = def;
-        changed = true;
-        if (committed) *committed = true;
+    if (DoubleClickIn(ImVec2(sw, sh))) {
+        ImGui::Dummy(ImVec2(sw, sh));
+        if (v != def) {
+            v = def;
+            changed = true;
+            if (committed) *committed = true;
+        }
+    } else {
+        ImGui::SetNextItemWidth(sw);
+        int x = v;
+        if (ImGui::SliderInt("##s", &x, lo, hi, fmt, flags | ImGuiSliderFlags_AlwaysClamp)) {
+            v = std::clamp(x, lo, hi);
+            changed = true;
+        }
+        if (committed && ImGui::IsItemDeactivatedAfterEdit()) *committed = true;
+        ResetTip();
     }
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-    if (ValueField("##v", v, lo, hi, fieldW, [](const char* fid, int* p) { ImGui::InputInt(fid, p, 0, 0); })) {
+    if (ValueField("##v", v, lo, hi, fieldW, "%g")) {
         changed = true;
         if (committed) *committed = true;
     }
@@ -155,21 +210,61 @@ bool SliderU(const char* id, uint32_t& v, int lo, int hi, const char* fmt, float
     return true;
 }
 
+// Slider for a real value (frame rates: 29.97, 143.91...) with a keyboard field; double click restores the default.
+bool SliderF(const char* id, double& v, double lo, double hi, const char* fmt, float width, double def) {
+    char widest[24];
+    snprintf(widest, sizeof(widest), "%g", hi);
+    const float fieldW = FieldWidth(widest);
+    const float sw = SliderPart(width, fieldW), sh = ImGui::GetFrameHeight();
+    ImGui::PushID(id);
+    bool changed = false;
+    if (DoubleClickIn(ImVec2(sw, sh))) {
+        ImGui::Dummy(ImVec2(sw, sh));
+        if (v != def) {
+            v = def;
+            changed = true;
+        }
+    } else {
+        ImGui::SetNextItemWidth(sw);
+        float x = static_cast<float>(v);
+        // The slider moves in whole numbers (easy to drag); decimals (29.97) are typed in the field.
+        if (ImGui::SliderFloat("##s", &x, static_cast<float>(lo), static_cast<float>(hi), fmt, ImGuiSliderFlags_AlwaysClamp)) {
+            v = std::clamp(std::round(static_cast<double>(x)), lo, hi);
+            changed = true;
+        }
+        ResetTip();
+    }
+    ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+    float f = static_cast<float>(v);
+    if (ValueField("##v", f, static_cast<float>(lo), static_cast<float>(hi), fieldW, "%g")) {
+        v = std::clamp(Thousandths(f), lo, hi);
+        changed = true;
+    }
+    ImGui::PopID();
+    return changed;
+}
+
 // Float drag (seconds and the like) with a keyboard field; double click restores the default.
 bool DragF(const char* id, float& v, float speed, float lo, float hi, const char* fmt, float width, float def, const char* fieldFmt = "%.1f") {
     char widest[24];
     snprintf(widest, sizeof(widest), fieldFmt, hi);
     const float fieldW = FieldWidth(widest);
+    const float sw = SliderPart(width, fieldW), sh = ImGui::GetFrameHeight();
     ImGui::PushID(id);
     bool changed = false;
-    ImGui::SetNextItemWidth(SliderPart(width, fieldW));
-    if (ImGui::DragFloat("##s", &v, speed, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput)) changed = true;
-    if (ResetOnDoubleClick() && v != def) {
-        v = def;
-        changed = true;
+    if (DoubleClickIn(ImVec2(sw, sh))) {
+        ImGui::Dummy(ImVec2(sw, sh));
+        if (v != def) {
+            v = def;
+            changed = true;
+        }
+    } else {
+        ImGui::SetNextItemWidth(sw);
+        if (ImGui::DragFloat("##s", &v, speed, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput)) changed = true;
+        ResetTip();
     }
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
-    if (ValueField("##v", v, lo, hi, fieldW, [fieldFmt](const char* fid, float* p) { ImGui::InputFloat(fid, p, 0, 0, fieldFmt); }))
+    if (ValueField("##v", v, lo, hi, fieldW, fieldFmt))
         changed = true;
     ImGui::PopID();
     return changed;
@@ -332,8 +427,33 @@ void ContainerRow(float s) {
              tr("MP4 fragmentado sigue siendo reproducible si el equipo se apaga a mitad de grabación. MPEG-PS (.mpg) también se lee tras un corte y lleva una sola pista de audio (la mezcla).",
                 "Fragmented MP4 stays playable if the computer dies mid-recording. MPEG-PS (.mpg) is also readable after a crash and carries a single audio track (the mix)."),
              260 * s);
-    ComboEnum("##cont", g.s.container, {"MP4", tr("MP4 fragmentado (a prueba de cortes)", "Fragmented MP4 (crash-safe)"), "MPEG-PS (.mpg)"}, 260 * s);
+    ComboEnum("##cont", g.s.container,
+              {"MP4", tr("MP4 fragmentado (a prueba de cortes)", "Fragmented MP4 (crash-safe)"), "MPEG-PS (.mpg)", "MKV (Matroska)", "MOV (QuickTime)",
+               "AVI", "WebM"}, 260 * s);
     EndRow();
+    if (g.s.container == Container::MKV || g.s.container == Container::MOV || g.s.container == Container::AVI ||
+        g.s.container == Container::WebM) {
+        const bool missing = !FfmpegAvailable();
+        ImGui::TextColored(missing ? T.danger : T.warning, ICON_INFO "  %s",
+                           missing ? tr("Falta ffmpeg.exe junto a OpenREC.exe: no se puede grabar en este formato.",
+                                        "ffmpeg.exe is missing next to OpenREC.exe: this format cannot be recorded.")
+                           : g.s.container == Container::WebM
+                               ? tr("WebM: ffmpeg re-codifica el vídeo a VP9 al terminar la grabación (lento en vídeos largos).",
+                                    "WebM: ffmpeg re-encodes the video to VP9 when the recording stops (slow for long videos).")
+                               : g.s.container == Container::AVI && g.s.codec != VideoCodec::H264
+                                   ? tr("AVI: solo admite H.264, así que el vídeo se re-codifica a H.264 al terminar.",
+                                        "AVI only takes H.264, so the video is re-encoded to H.264 when the recording stops.")
+                                   : tr("Se graba en MP4 y ffmpeg lo convierte al terminar la grabación.",
+                                        "Recorded as MP4, and ffmpeg converts it when the recording stops."));
+    }
+    if (g.s.container == Container::MP4) {
+        BeginRow(nullptr, tr("Inicio rápido (faststart)", "Fast start (faststart)"),
+                 tr("El índice del MP4 va al principio: el vídeo empieza a reproducirse mientras se descarga o se sube (web, mensajería). Sin efecto en MP4 fragmentado.",
+                    "The MP4 index goes at the start: the video plays while it downloads or uploads (web, messaging). No effect on fragmented MP4."),
+                 44 * s);
+        if (Toggle("##faststart", &g.s.faststart)) g.s.Save();
+        EndRow();
+    }
     if (g.s.container == Container::FragmentedMP4 && g.s.codec != VideoCodec::H264)
         ImGui::TextColored(T.warning, ICON_INFO "  %s",
                            g.s.codec == VideoCodec::HEVC
@@ -361,8 +481,13 @@ void AudioCodecRow(float s) {
                 "FLAC and ALAC are lossless. AC-3 (Dolby Digital) goes up to 5.1 and plays on AV receivers and TVs. 48 kHz."),
              300 * s);
     ComboEnum("##acodec", g.s.audioCodec,
-              {"AAC", tr("FLAC (sin pérdidas)", "FLAC (lossless)"), tr("ALAC (sin pérdidas)", "ALAC (lossless)"), "AC-3 (Dolby Digital)"}, 300 * s);
+              {"AAC", tr("FLAC (sin pérdidas)", "FLAC (lossless)"), tr("ALAC (sin pérdidas)", "ALAC (lossless)"), "AC-3 (Dolby Digital)",
+               "MP3"}, 300 * s);
     EndRow();
+    if (g.s.audioCodec == AudioCodec::MP3)
+        ImGui::TextColored(T.warning, ICON_INFO "  %s",
+                           tr("MP3 lo codifica ffmpeg al terminar la grabación (estéreo, la tasa es la del AAC).",
+                              "ffmpeg encodes MP3 when the recording stops (stereo; the bitrate is the AAC one)."));
 }
 
 // AC-3 bitrate picker: 0 = automatic (192 kbit/s stereo, 448 for 5.1).
@@ -516,7 +641,8 @@ bool MoreLink(const char* id, const char* label) {
     return clicked;
 }
 
-bool ValueChips(const char* id, uint32_t& v, const std::vector<std::pair<uint32_t, std::string>>& items, float width, int perRow = 0,
+template <typename V>   // not T: that is the theme
+bool ValueChips(const char* id, V& v, const std::vector<std::pair<V, std::string>>& items, float width, int perRow = 0,
                 const std::vector<bool>* dim = nullptr, const std::vector<std::string>* tips = nullptr) {
     const int n = static_cast<int>(items.size());
     width = std::min(width, ImGui::GetContentRegionAvail().x);
@@ -624,8 +750,8 @@ void PageRecord() {
 
         RowSeparator();
         if (st.width) {
-            ImGui::TextDisabled("%s  ·  %s  ·  %u×%u @ %u fps%s", U(st.encoder).c_str(), U(ToString(st.path)).c_str(), st.width,
-                                st.height, st.fps, st.hdr10 ? "  ·  HDR10" : st.tenBit ? "  ·  10-bit" : "");
+            ImGui::TextDisabled("%s  ·  %s  ·  %u×%u @ %s fps%s", U(st.encoder).c_str(), U(ToString(st.path)).c_str(), st.width,
+                                st.height, RateText(st.fps).c_str(), st.hdr10 ? "  ·  HDR10" : st.tenBit ? "  ·  10-bit" : "");
             ImGui::TextDisabled(tr("%llu fotogramas  ·  %llu descartados  ·  %.2f ms/fotograma (máx %.1f)",
                                    "%llu frames  ·  %llu dropped  ·  %.2f ms/frame (max %.1f)"),
                                 (unsigned long long)st.framesMuxed, (unsigned long long)st.framesDropped, st.avgFrameMs, st.maxFrameMs);
@@ -996,7 +1122,7 @@ void PageRecord() {
         BeginCard("summary");
         std::string rc = g.s.rateControl == RateControl::Quality ? std::string(tr("calidad ", "quality ")) + std::to_string(g.s.qualityLevel)
                          : (g.s.rateControl == RateControl::CBR ? "CBR " : "VBR ") + std::to_string(g.s.bitrateKbps / 1000) + " Mbps";
-        const std::string line = std::string(CodecName(g.s.codec)) + "  ·  " + std::to_string(g.s.RecordingFps()) + " fps  ·  " +
+        const std::string line = std::string(CodecName(g.s.codec)) + "  ·  " + RateText(g.s.RecordingFps()) + " fps  ·  " +
                                  (g.s.outputHeight ? std::to_string(g.s.outputHeight) + "p" : std::string(tr("resolución nativa", "native resolution"))) +
                                  "  ·  " + rc + (g.s.hdr ? "  ·  HDR10" : g.s.tenBit ? "  ·  10-bit" : "") + "  ·  " +
                                  (withAudio ? tr("audio ", "audio ") + U(AudioCodecName(g.s.audioCodec)) : std::string(tr("sin audio", "no audio")));
@@ -1044,13 +1170,13 @@ void PictureRows(float s, bool vsyncRow) {
                 "little headroom: check the dropped frames when you finish."),
              400 * s);
     {
-        SliderU("##fps", g.s.fps, 1, static_cast<int>(kMaxFps), "%d fps", 250 * s, Settings{}.fps);
+        SliderF("##fps", g.s.fps, 1, kMaxFps, "%g fps", 250 * s, Settings{}.fps);
         if (g.s.compare != CompareLayout::Off) {
             ImGui::PushTextWrapPos(0.0f);
             ImGui::PushFont(fontSmall);
-            ImGui::TextColored(T.warning, tr("Comparación activada: el vídeo va a %u fps (Vídeo > Comparar tasas de fotogramas).",
-                                             "Comparison on: the video runs at %u fps (Video > Compare frame rates)."),
-                               g.s.RecordingFps());
+            ImGui::TextColored(T.warning, tr("Comparación activada: el vídeo va a %s fps (Vídeo > Comparar tasas de fotogramas).",
+                                             "Comparison on: the video runs at %s fps (Video > Compare frame rates)."),
+                               RateText(g.s.RecordingFps()).c_str());
             ImGui::PopFont();
             ImGui::PopTextWrapPos();
         }
@@ -1063,12 +1189,12 @@ void PictureRows(float s, bool vsyncRow) {
             ImGui::PopFont();
         };
         if (hz) {
-            std::vector<std::pair<uint32_t, std::string>> even;
+            std::vector<std::pair<double, std::string>> even;
             std::vector<std::string> evenTips;
             char tip[160];
             for (uint32_t n = 1; n <= 12 && even.size() < 6; ++n)
                 if (hz % n == 0 && hz / n >= 24 && hz / n <= kMaxFps) {
-                    even.push_back({hz / n, std::to_string(hz / n)});
+                    even.push_back({static_cast<double>(hz / n), std::to_string(hz / n)});
                     snprintf(tip, sizeof(tip), tr("1 de cada %u refrescos: movimiento sin tirones", "Every %u%s refresh: no judder"), n,
                              n == 1 ? "st" : n == 2 ? "nd" : n == 3 ? "rd" : "th");
                     evenTips.push_back(n == 1 ? tr("Cada refresco del monitor", "Every refresh of the display") : tip);
@@ -1077,7 +1203,7 @@ void PictureRows(float s, bool vsyncRow) {
                 char head[96];
                 snprintf(head, sizeof(head), tr("Divisores de tu monitor (%u Hz)", "Divisors of your display (%u Hz)"), hz);
                 label(head);
-                uint32_t pick = g.s.fps;
+                double pick = g.s.fps;
                 if (ValueChips("##evenfps", pick, even, 400 * s, 0, nullptr, &evenTips)) g.s.fps = pick;
             }
         }
@@ -1085,31 +1211,35 @@ void PictureRows(float s, bool vsyncRow) {
         // no encoder keeps up with recording that many frames). Above the display's refresh rate
         // they repeat frames: shown faint.
         {
-            static const uint32_t kCommon[] = {30, 60, 120, 144, 165, 180, 240, 360, 480};
-            std::vector<std::pair<uint32_t, std::string>> items;
+            // The rates of the monitors' lists, the NTSC ones (29.97, 59.94) included: fractional values are exact.
+            static const double kCommon[] = {29.97, 30, 50, 56.25, 59.94, 59.95, 60, 70.07, 72.19, 75.03, 99.97, 120, 143.91, 144,
+                                             150, 165, 170, 180, 240, 360, 480};
+            std::vector<std::pair<double, std::string>> items;
             std::vector<bool> dim;
             std::vector<std::string> tips;
-            for (uint32_t f : kCommon) {
+            for (double f : kCommon) {
                 if (f > kMaxFps) continue;
-                items.push_back({f, std::to_string(f)});
+                items.push_back({f, RateText(f)});
                 const bool over = hz && f > hz;
-                const bool uneven = hz && f <= hz && hz % f != 0;
+                const double ratio = hz ? hz / f : 0;   // whole refreshes per frame: judder-free when it is a whole number
+                const bool uneven = hz && f <= hz && std::fabs(ratio - std::round(ratio)) > 0.01;
                 dim.push_back(over);
                 tips.push_back(over ? tr("Más que la frecuencia del monitor: repite fotogramas", "Above the display's refresh rate: repeats frames")
                                : uneven ? tr("No divide la frecuencia del monitor: leve tironeo", "Does not divide the display's refresh rate: slight judder")
                                         : std::string());
             }
             label(tr("Habituales en juegos", "Common in games"));
-            uint32_t pick = g.s.fps;
+            double pick = g.s.fps;
             if (ValueChips("##commonfps", pick, items, 400 * s, 0, &dim, &tips)) g.s.fps = pick;
         }
         if (hz) {
-            if (g.s.fps < hz && hz % g.s.fps != 0) {
+            const double ratio = hz / g.s.fps;
+            if (g.s.fps < hz && std::fabs(ratio - std::round(ratio)) > 0.01) {
                 ImGui::PushTextWrapPos(0.0f);
                 ImGui::PushFont(fontSmall);
-                ImGui::TextColored(T.warning, tr("%u Hz no es múltiplo de %u fps: el vídeo tendrá un leve tironeo. Los valores de arriba lo evitan.",
-                                                 "%u Hz is not a multiple of %u fps: the video will judder slightly. The values above avoid it."),
-                                   hz, g.s.fps);
+                ImGui::TextColored(T.warning, tr("%u Hz no es múltiplo de %s fps: el vídeo tendrá un leve tironeo. Los valores de arriba lo evitan.",
+                                                 "%u Hz is not a multiple of %s fps: the video will judder slightly. The values above avoid it."),
+                                   hz, RateText(g.s.fps).c_str());
                 ImGui::PopFont();
                 ImGui::PopTextWrapPos();
             }
@@ -1260,7 +1390,7 @@ void PictureRows(float s, bool vsyncRow) {
         if (idx == static_cast<int>(values.size()) - 1) {
             ImGui::SetNextItemWidth(260 * s);
             int h = static_cast<int>(g.s.outputHeight);
-            if (ImGui::InputInt("##resh", &h, 2, 120)) g.s.outputHeight = static_cast<uint32_t>(std::clamp(h, 120, 8192)) & ~1u;
+            if (ValueField("##resh", h, 120, 8192, 260 * s, "%d", 2, 120)) g.s.outputHeight = static_cast<uint32_t>(h) & ~1u;
             ImGui::TextDisabled("%s  →  %s", tr("Alto en píxeles (120–8192)", "Height in pixels (120–8192)"),
                                 dims(g.s.outputHeight ? g.s.outputHeight : 1080).c_str());
         }
@@ -1385,9 +1515,11 @@ void PageVideo() {
             if (Segmented("cmpn", &n, counts, 3, 200 * s)) g.s.compareCount = static_cast<uint32_t>(n + 2);
             EndRow();
         }
-        const uint32_t videoFps = g.s.RecordingFps();
+        const double videoFps = g.s.RecordingFps();
         const uint32_t hz = disp ? disp->refreshHz : 0;
-        static const uint32_t kDefaults[kMaxCompare] = {60, 30, 120, 24};
+        static const double kDefaults[kMaxCompare] = {60, 30, 120, 24};
+        // whole multiple test for frame rates (29.97 and 59.94 are not exact divisors of anything)
+        auto divides = [](double big, double part) { const double r = big / part; return std::fabs(r - std::round(r)) < 0.01; };
         for (uint32_t i = 0; i < count; ++i) {
             RowSeparator();
             char title[48], id[16];
@@ -1401,11 +1533,11 @@ void PageVideo() {
                              : count == 3 ? tr("Abajo, centrada.", "Bottom, centred.") : tr("Abajo a la derecha.", "Bottom right.");
             if (g.s.compare == CompareLayout::Grid && count == 4 && i == 2) desc =tr("Abajo a la izquierda.", "Bottom left.");
             BeginRow(nullptr, title, desc, 330 * s);
-            SliderU(id, g.s.compareFps[i], 1, static_cast<int>(kMaxFps), "%d fps", 330 * s, kDefaults[i]);
-            const uint32_t f = g.s.compareFps[i];
-            if (g.s.compare != CompareLayout::Files && videoFps % f != 0)
+            SliderF(id, g.s.compareFps[i], 1, kMaxFps, "%g fps", 330 * s, kDefaults[i]);
+            const double f = g.s.compareFps[i];
+            if (g.s.compare != CompareLayout::Files && !divides(videoFps, f))
                 ControlNote(T.warning, tr("No divide la tasa del vídeo: ritmo irregular.", "Does not divide the video rate: uneven pace."));
-            else if (g.s.compare == CompareLayout::Files && videoFps % f != 0)
+            else if (g.s.compare == CompareLayout::Files && !divides(videoFps, f))
                 ControlNote(T.warning, tr("No divide la tasa más alta: ritmo irregular.", "Does not divide the highest rate: uneven pace."));
             else if (hz && f > hz)
                 ControlNote(T.textDim, tr("Más que el monitor: repite fotogramas.", "Above the display: repeats frames."));
@@ -1623,17 +1755,22 @@ void PageAudio() {
         VuMeter("vu", m.level.data(), static_cast<int>(ch), ImVec2(meterW, meterH), chLabels.data());
         ImGui::SameLine(meterW + 28 * s);
         float gain = src.gainDb;
-        if (ImGui::VSliderFloat("##gain", ImVec2(28 * s, meterH - fontSmall->FontSize), &gain, -60.0f, 12.0f, "")) {
-            src.gainDb = std::round(gain * 2) / 2;
-            if (live) live->SetGain(i, src.gainDb, src.muted);
-        }
-        if (ResetOnDoubleClick() && src.gainDb != 0) {   // double click: back to 0 dB
-            src.gainDb = 0;
-            if (live) live->SetGain(i, src.gainDb, src.muted);
+        const ImVec2 gainSize(28 * s, meterH - fontSmall->FontSize);
+        if (DoubleClickIn(gainSize)) {   // double click: back to 0 dB
+            ImGui::Dummy(gainSize);
+            if (src.gainDb != 0) {
+                src.gainDb = 0;
+                if (live) live->SetGain(i, src.gainDb, src.muted);
+            }
+        } else {
+            if (ImGui::VSliderFloat("##gain", gainSize, &gain, -60.0f, 12.0f, "")) {
+                src.gainDb = std::round(gain);   // whole dB when dragged; the typed field keeps halves
+                if (live) live->SetGain(i, src.gainDb, src.muted);
+            }
+            ResetTip();
         }
         // the gain typed from the keyboard
-        if (ValueField("##gaini", src.gainDb, -60.0f, 12.0f, stripW - 24 * s,
-                       [](const char* fid, float* p) { ImGui::InputFloat(fid, p, 0, 0, "%+.1f dB"); })) {
+        if (ValueField("##gaini", src.gainDb, -60.0f, 12.0f, stripW - 24 * s, "%+.1f dB")) {
             src.gainDb = std::round(src.gainDb * 2) / 2;
             if (live) live->SetGain(i, src.gainDb, src.muted);
         }
@@ -1668,7 +1805,7 @@ void PageAudio() {
     ImGui::PushFont(fontSmall);
     ImGui::TextDisabled(ICON_MIXER "  %s", tr("Mezcla", "Mix"));
     ImGui::PopFont();
-    ImGui::TextUnformatted("Master");
+    ImGui::TextUnformatted(tr("Maestro", "Master"));
     ImGui::SetCursorPosY(std::max(60 * s, ImGui::GetCursorPosY() + 4 * s));
     VuMeter("master", g.masterMeter.level.data(), static_cast<int>(ch), ImVec2(ch * 14 * s, meterH), chLabels.data());
     ImGui::EndChild();
@@ -2111,8 +2248,7 @@ void GifRows(bool busy, float s) {
         }
         if (custom) {
             int h = static_cast<int>(o.height);
-            ImGui::SetNextItemWidth(160 * s);
-            if (ImGui::InputInt("##gcustom", &h, 10, 100)) o.height = static_cast<uint32_t>(std::clamp(h, 16, 8192));
+            if (ValueField("##gcustom", h, 16, 8192, 160 * s, "%d", 10, 100)) o.height = static_cast<uint32_t>(h);
             ImGui::SameLine();
         }
         if (vp.ok) ImGui::TextDisabled("→  %u × %u px", ow, oh);
@@ -2139,21 +2275,21 @@ void GifRows(bool busy, float s) {
         BeginRow(nullptr, tr("Fotogramas por segundo", "Frames per second"), desc.c_str(), W);
         // The recording's presets that fit a GIF: the display's divisors and the common rates (plus the
         // GIF-friendly ones). Above 50 fps: faint, most decoders slow them down.
-        auto tipFor = [](uint32_t f) -> std::string {
+        auto tipFor = [](double f) -> std::string {
             if (f > kGifSafeFps)
                 return tr("Más de 50: navegadores y Discord lo reproducen lento; solo algunos visores lo respetan",
                           "Above 50: browsers and Discord play it slowly; only some viewers honour it");
-            if (100 % f != 0)
+            if (std::fabs(100.0 / f - std::round(100.0 / f)) > 0.01)
                 return tr("No divide 100: los fotogramas duran 1/100 s más o menos alternadamente",
                           "Does not divide 100: frames alternately last 1/100 s more or less");
             return std::string();
         };
-        auto chips = [&](const char* id, const std::vector<uint32_t>& rates) {
-            std::vector<std::pair<uint32_t, std::string>> items;
+        auto chips = [&](const char* id, const std::vector<double>& rates) {
+            std::vector<std::pair<double, std::string>> items;
             std::vector<bool> dim;
             std::vector<std::string> tips;
-            for (uint32_t f : rates) {
-                items.push_back({f, std::to_string(f)});
+            for (double f : rates) {
+                items.push_back({f, RateText(f)});
                 dim.push_back(f > kGifSafeFps);
                 tips.push_back(tipFor(f));
             }
@@ -2162,7 +2298,7 @@ void GifRows(bool busy, float s) {
         const uint32_t di = ActiveDisplayIndex();
         const uint32_t hz = di < g.displays.size() ? g.displays[di].refreshHz : 0;
         if (hz) {
-            std::vector<uint32_t> even;
+            std::vector<double> even;
             for (uint32_t n = 1; n <= 12 && even.size() < 6; ++n)
                 if (hz % n == 0 && hz / n >= 10 && hz / n <= kGifMaxFps) even.push_back(hz / n);
             if (!even.empty()) {
@@ -2176,7 +2312,7 @@ void GifRows(bool busy, float s) {
         ImGui::TextColored(T.textDim, "%s", tr("Habituales", "Common"));
         ImGui::PopFont();
         chips("##gfpscommon", {10, 15, 20, 25, 30, 50, 60, 100});
-        SliderU("##gfpss", o.fps, 1, static_cast<int>(kGifMaxFps), "%d fps", W, def.fps);
+        SliderF("##gfpss", o.fps, 1, kGifMaxFps, "%g fps", W, def.fps);
         EndRow();
         if (o.fps > kGifSafeFps) {
             ImGui::PushTextWrapPos(0);
@@ -2201,8 +2337,7 @@ void GifRows(bool busy, float s) {
              tr("Corta el GIF al llegar a este número de fotogramas (0 = sin límite).", "Stops the GIF at this many frames (0 = no limit)."), W);
     {
         int m = static_cast<int>(o.maxFrames);
-        ImGui::SetNextItemWidth(160 * s);
-        if (ImGui::InputInt("##gmax", &m, 10, 100)) o.maxFrames = static_cast<uint32_t>(std::clamp(m, 0, 100000));
+        if (ValueField("##gmax", m, 0, 100000, 160 * s, "%d", 10, 100)) o.maxFrames = static_cast<uint32_t>(m);
         ImGui::SameLine();
         ImGui::TextDisabled("%s", o.maxFrames ? "" : tr("sin límite", "no limit"));
     }
@@ -2280,8 +2415,7 @@ void GifRows(bool busy, float s) {
             o.loops = mode == 0 ? 0 : mode == 1 ? 1 : 3;
         if (mode == 2) {
             int n = static_cast<int>(o.loops);
-            ImGui::SetNextItemWidth(160 * s);
-            if (ImGui::InputInt("##gloops", &n, 1, 5)) o.loops = static_cast<uint32_t>(std::clamp(n, 2, 65535));
+            if (ValueField("##gloops", n, 2, 65535, 160 * s, "%d", 1, 5)) o.loops = static_cast<uint32_t>(n);
             ImGui::SameLine();
             ImGui::TextDisabled("%s", tr("veces", "times"));
         }
@@ -2812,7 +2946,7 @@ void FirstRunDialog() {
         ImGui::TextUnformatted(tr("Bienvenido a Open", "Welcome to Open"));
         ImGui::SameLine(0, 0);
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.898f, 0.282f, 0.302f, 1));   // REC in record red
-        ImGui::TextUnformatted("REC");
+        ImGui::TextUnformatted(tr("GRAB", "REC"));
         ImGui::PopStyleColor();
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, 2 * s));
@@ -2985,7 +3119,7 @@ void PageHardware() {
     Section(tr("Codificadores de vídeo", "Video encoders"));
     BeginCard("encs");
     if (ImGui::BeginTable("enc", 2, ImGuiTableFlags_RowBg)) {
-        ImGui::TableSetupColumn("codec", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("codec", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("HEVC  ").x + 2 * ImGui::GetStyle().CellPadding.x);   // "H.264", "HEVC", "AV1" on one line
         ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);   // long names wrap
         for (const auto& e : g.hw.encoders) {
             ImGui::TableNextRow();
@@ -3159,6 +3293,7 @@ const char* PageTitle(Page p) {
         case Page::Tools:    return tr("Herramientas", "Tools");
         case Page::Settings: return tr("Ajustes", "Settings");
         case Page::Hardware: return tr("Hardware", "Hardware");
+        case Page::Trim:     return tr("Recortar", "Trim");
         default:             return "";
     }
 }
@@ -3213,8 +3348,8 @@ void DrawUi() {
     struct Item { Page page; const char* icon; };
     static const Item items[] = {
         {Page::Record, ICON_RECORD}, {Page::Video, ICON_VIDEO}, {Page::Audio, ICON_MIXER},       {Page::Overlay, ICON_CHART},
-        {Page::Input, ICON_MOUSE},   {Page::Hotkeys, ICON_KEYBOARD}, {Page::Tools, ICON_TOOLS},  {Page::Settings, ICON_SETTINGS},
-        {Page::Hardware, ICON_CHIP},
+        {Page::Input, ICON_MOUSE},   {Page::Hotkeys, ICON_KEYBOARD}, {Page::Trim, ICON_CUT},     {Page::Tools, ICON_TOOLS},
+        {Page::Settings, ICON_SETTINGS}, {Page::Hardware, ICON_CHIP},
     };
     for (const auto& it : items)
         if (NavItem(it.icon, PageTitle(it.page), g.page == it.page)) g.page = it.page;
@@ -3247,6 +3382,7 @@ void DrawUi() {
         case Page::Tools:    PageTools(); break;
         case Page::Settings: PageSettings(); break;
         case Page::Hardware: PageHardware(); break;
+        case Page::Trim:     PageTrim(); break;
         default: break;
     }
     ImGui::Dummy(ImVec2(0, 16 * s));

@@ -122,11 +122,14 @@ ComPtr<IMFMediaType> EncodedAudioType(AudioOut out, UINT32 ch, UINT32 aacKbps, U
     return t;
 }
 
-HRESULT CreateWriter(const std::wstring& path, const GUID& container, ComPtr<IMFSinkWriter>& writer) {
+HRESULT CreateWriter(const std::wstring& path, const GUID& container, ComPtr<IMFSinkWriter>& writer, bool faststart) {
     ComPtr<IMFAttributes> attr;
-    MFCreateAttributes(&attr, 2);
+    MFCreateAttributes(&attr, 3);
     attr->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
     attr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, container);
+    // Faststart: the MP4 index goes in front of the media data (what "Optimize for web" does in other tools).
+    if (faststart && container == MFTranscodeContainerType_MPEG4)
+        attr->SetUINT32(MF_MPEG4SINK_MOOV_BEFORE_MDAT, TRUE);
     return MFCreateSinkWriterFromURL(path.c_str(), nullptr, attr.Get(), &writer);
 }
 

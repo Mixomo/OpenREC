@@ -27,7 +27,7 @@
 
 #include <memory>
 
-enum class Page { Record, Video, Audio, Overlay, Input, Hotkeys, Tools, Settings, Hardware, Count };
+enum class Page { Record, Video, Audio, Overlay, Input, Hotkeys, Tools, Settings, Hardware, Trim, Count };
 
 struct MeterState {
     std::array<float, kMaxChannels> level{};   // smoothed (falls back slowly)
@@ -136,6 +136,11 @@ void SetStartWithWindows(bool on);         // starts hidden in the tray (--tray)
 void OpenOutputFolder();
 void ShowLastRecording();                  // Explorer with the last file selected
 std::string HotkeyText(const Hotkey& h);
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+ID3D11Device* UiDevice();                   // the renderer's D3D11 device (main.cpp)
+ID3D11DeviceContext* UiContext();           // its immediate context (main.cpp)
+void PageTrim();                            // trim_page.cpp: the Trim page (open, cut the ends, save)
 bool PickFolder(std::wstring& folder);
 bool PickMediaFile(std::wstring& file);
 void ExportSettingsFile();                 // save dialog -> a copy of the current settings

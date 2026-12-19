@@ -33,20 +33,20 @@ HRESULT Compile(const char* entry, const char* target, ComPtr<ID3DBlob>& blob, s
     ComPtr<ID3DBlob> errors;
     const HRESULT hr = D3DCompile(kShader, sizeof(kShader) - 1, "compare", nullptr, nullptr, entry, target,
                                   D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors);
-    if (FAILED(hr)) error = L"Comparison shader compile failed";
+    if (FAILED(hr)) error = trw(L"Falló la compilación del shader de comparación", L"Comparison shader compile failed");
     return hr;
 }
 
 } // namespace
 
 bool CompareCompositor::Init(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& frame, CompareLayout layout, uint32_t count,
-                             const uint32_t* fps, uint32_t videoFps, std::wstring& error) {
+                             const double* fps, double videoFps, std::wstring& error) {
     layout_ = layout;
     count_ = layout == CompareLayout::Split ? 2 : std::clamp<uint32_t>(count, 2, kMaxCompare);   // split: A / B halves
-    videoFps_ = std::max<uint32_t>(1, videoFps);
+    videoFps_ = std::max(1.0, videoFps);
     w_ = frame.Width;
     h_ = frame.Height;
-    for (uint32_t i = 0; i < count_; ++i) fps_[i] = std::clamp<uint32_t>(fps[i], 1, videoFps_);
+    for (uint32_t i = 0; i < count_; ++i) fps_[i] = std::clamp(fps[i], 1.0, videoFps_);
     for (auto& t : times_) t = Times{};
 
     // Where each output goes. Grid: every cell is the whole image at full size, 2 side by side, 3-4 in two
@@ -86,14 +86,14 @@ bool CompareCompositor::Init(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& fram
     if (FAILED(dev->CreateTexture2D(&td, nullptr, &src_)) || FAILED(dev->CreateTexture2D(&cd, nullptr, &canvas_)) ||
         FAILED(dev->CreateShaderResourceView(src_.Get(), nullptr, &srv_)) ||
         FAILED(dev->CreateRenderTargetView(canvas_.Get(), nullptr, &rtv_))) {
-        error = L"Comparison textures could not be created";
+        error = trw(L"No se pudieron crear las texturas de comparación", L"Comparison textures could not be created");
         return false;
     }
     ComPtr<ID3DBlob> vsb, psb;
     if (FAILED(Compile("VS", "vs_5_0", vsb, error)) || FAILED(Compile("PS", "ps_5_0", psb, error))) return false;
     if (FAILED(dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs_)) ||
         FAILED(dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps_))) {
-        error = L"Comparison shader creation failed";
+        error = trw(L"Falló la creación del shader de comparación", L"Comparison shader creation failed");
         return false;
     }
     D3D11_SAMPLER_DESC sd{};
@@ -106,7 +106,7 @@ bool CompareCompositor::Init(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& fram
     rd.DepthClipEnable = TRUE;
     rd.ScissorEnable = TRUE;
     if (FAILED(dev->CreateSamplerState(&sd, &sampler_)) || FAILED(dev->CreateRasterizerState(&rd, &raster_))) {
-        error = L"Comparison sampler creation failed";
+        error = trw(L"Falló la creación del muestreador de comparación", L"Comparison sampler creation failed");
         return false;
     }
     ComPtr<ID3D11DeviceContext> ctx;
@@ -150,13 +150,13 @@ void CompareCompositor::Draw(ID3D11DeviceContext* ctx, uint32_t i) {
 uint32_t CompareCompositor::DueAt(int64_t rec100ns) const {
     uint32_t mask = 0;
     for (uint32_t i = 0; i < count_; ++i)
-        if (rec100ns * fps_[i] / kSecond != lastSlot_[i]) mask |= 1u << i;
+        if (static_cast<int64_t>(rec100ns * fps_[i] / kSecond) != lastSlot_[i]) mask |= 1u << i;
     return mask;
 }
 
 void CompareCompositor::Took(uint32_t mask, int64_t rec100ns) {
     for (uint32_t i = 0; i < count_; ++i)
-        if (mask & (1u << i)) lastSlot_[i] = rec100ns * fps_[i] / kSecond;
+        if (mask & (1u << i)) lastSlot_[i] = static_cast<int64_t>(rec100ns * fps_[i] / kSecond);
 }
 
 ID3D11Texture2D* CompareCompositor::ComposeMask(ID3D11DeviceContext* ctx, ID3D11Texture2D* frame, uint32_t due, int64_t t100ns) {
@@ -200,7 +200,7 @@ ID3D11Texture2D* CompareCompositor::ComposeMask(ID3D11DeviceContext* ctx, ID3D11
 
 FrameMetrics CompareCompositor::Metrics(uint32_t i, int64_t now100ns) {
     FrameMetrics m;
-    m.app = trw(L"Salida ", L"Output ") + std::to_wstring(i + 1) + L"  ·  " + std::to_wstring(fps_[i]) + L" fps";
+    m.app = trw(L"Salida ", L"Output ") + std::to_wstring(i + 1) + L"  ·  " + FromUtf8(RateText(fps_[i])) + L" fps";
     m.source = trw(L"ritmo de esta salida", L"this output's pace");
     Times& tm = times_[i];
     if (tm.t.size() < 3) return m;

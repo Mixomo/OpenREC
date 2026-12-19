@@ -155,7 +155,7 @@ public:
         HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(resId), RT_RCDATA);
         HGLOBAL mem = res ? LoadResource(nullptr, res) : nullptr;
         const void* blob = mem ? LockResource(mem) : nullptr;
-        if (!blob) { err = L"PawnIO module resource missing"; return false; }
+        if (!blob) { err = trw(L"Falta el recurso del módulo PawnIO", L"PawnIO module resource missing"); return false; }
         hr = load_(h_, static_cast<const UCHAR*>(blob), SizeofResource(nullptr, res));
         if (FAILED(hr)) {
             err = trw(L"El módulo PawnIO no admite este procesador ", L"The PawnIO module does not support this CPU ") + Hex(hr);

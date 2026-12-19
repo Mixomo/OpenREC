@@ -566,9 +566,9 @@ int RunSelfTest(int argc, wchar_t** argv) {
     tel.Stop();
     const RecorderStats st = rec.Stats();
     wchar_t line[512];
-    swprintf(line, 512, L"source=%s\nencoder=%s\npath=%s\nsize=%ux%u fps=%u tenBit=%d hdr10=%d audioCh=%u\n"
+    swprintf(line, 512, L"source=%s\nencoder=%s\npath=%s\nsize=%ux%u fps=%s tenBit=%d hdr10=%d audioCh=%u\n"
                         L"encoded=%llu muxed=%llu dropped=%llu expected=%d avgMs=%.2f maxMs=%.2f syncedHz=%.2f vfr=%d\n",
-             st.source.c_str(), st.encoder.c_str(), ToString(st.path), st.width, st.height, st.fps, st.tenBit, st.hdr10, st.audioChannels,
+             st.source.c_str(), st.encoder.c_str(), ToString(st.path), st.width, st.height, FromUtf8(RateText(st.fps)).c_str(), st.tenBit, st.hdr10, st.audioChannels,
              st.framesEncoded, st.framesMuxed, st.framesDropped, seconds * (int)st.fps, st.avgFrameMs, st.maxFrameMs, st.syncedHz, st.variableFps ? 1 : 0);
     AppendLog(log, line);
     AppendLog(log, std::wstring(L"displayWgc=") + (DisplayWgcSupported() ? L"1" : L"0") + L"\n");

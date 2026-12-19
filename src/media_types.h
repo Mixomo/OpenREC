@@ -27,6 +27,14 @@ Microsoft::WRL::ComPtr<IMFMediaType> PcmType(UINT32 channels, UINT32 rate = 4800
 // comes from the MP3 encoder itself (320 kbit/s); null when the encoder cannot do it.
 Microsoft::WRL::ComPtr<IMFMediaType> EncodedAudioType(AudioOut out, UINT32 channels, UINT32 aacKbps, UINT32 rate = 48000);
 
-HRESULT CreateWriter(const std::wstring& path, const GUID& container, Microsoft::WRL::ComPtr<IMFSinkWriter>& writer);
+// faststart: plain MP4 only, the index (moov) is written before the media data.
+HRESULT CreateWriter(const std::wstring& path, const GUID& container, Microsoft::WRL::ComPtr<IMFSinkWriter>& writer, bool faststart = false);
 
 std::wstring HexHr(HRESULT hr);
+
+// Frame rate attribute (MF_MT_FRAME_RATE) for a rate that may have decimals: 59.94 -> 59940/1000.
+inline void SetFrameRate(IMFAttributes* attrs, double fps) {
+    UINT32 num = 0, den = 1;
+    RateRatio(fps, num, den);
+    MFSetAttributeRatio(attrs, MF_MT_FRAME_RATE, num, den);
+}

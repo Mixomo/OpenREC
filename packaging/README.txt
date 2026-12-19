@@ -34,3 +34,10 @@ Opcional: la temperatura y el consumo de la CPU necesitan el driver gratuito Paw
 OpenREC lo ofrece en Hardware -> Sensores de CPU. Las licencias de terceros están en la carpeta "licenses".
 aften.dll es el codificador AC-3 libre Aften (LGPL-2.1, aften.sourceforge.net) que se usa para grabar y
 exportar AC-3 multicanal; puedes sustituirlo por tu propia compilación de Aften 0.0.8.
+
+Note / Nota (1.0.1)
+-------------------
+ffmpeg.exe and ffplay.exe (GPL build, see licenses\ffmpeg-NOTICE.txt) are bundled next to OpenREC.exe: they
+convert the MKV/MOV/AVI/WebM formats and MP3 audio, and play the Trim page. Keep them in the same folder.
+ffmpeg.exe y ffplay.exe (build GPL, ver licenses\ffmpeg-NOTICE.txt) van junto a OpenREC.exe: convierten los
+formatos MKV/MOV/AVI/WebM y el audio MP3, y reproducen la página Recortar. Mantenlos en la misma carpeta.

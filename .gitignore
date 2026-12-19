@@ -2,6 +2,7 @@
 /build/
 /build-x86/
 /dist/
+/dist-archive/
 out/
 CMakeFiles/
 CMakeCache.txt
@@ -50,3 +51,4 @@ settings.ini
 *.suo
 Thumbs.db
 desktop.ini
+/third_party/ffmpeg/ffmpeg.exe
